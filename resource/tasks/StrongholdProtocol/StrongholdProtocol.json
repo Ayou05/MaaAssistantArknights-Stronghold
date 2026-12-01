@@ -559,12 +559,12 @@
         "roi": [0, 681, 1, 1]
     },
     "StrongholdProtocol@Roi@ShopTierFrame": {
-        "doc": "商店卡牌左上角的完整等阶方牌。x 相对卡牌中心。参数依次为合并卡位中心的距离、卡面文字与中心的最大水平距离、复核同名卡左边缘的位置容差，单位为像素。",
+        "doc": "商店卡牌左上角的完整等阶方牌。x 相对卡牌中心。参数依次为合并卡位中心的距离、卡面文字与中心的最大水平距离、复核同名卡左边缘的位置容差、盟约与姓名标签相对中心的左限和右限，单位为像素。",
         "algorithm": "OcrDetect",
         "text": [],
         "action": "DoNothing",
         "roi": [-71, 529, 26, 26],
-        "specialParams": [12, 60, 8]
+        "specialParams": [12, 60, 8, 110, 30]
     },
     "StrongholdProtocol@Roi@ShopCostReread": {
         "doc": "漏读卡牌费用时单独识别费用徽章。横坐标相对卡牌中心，纵坐标和区域大小固定。",

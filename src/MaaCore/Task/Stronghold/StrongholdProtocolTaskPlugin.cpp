@@ -1112,13 +1112,15 @@ std::vector<StrongholdProtocolTaskPlugin::ShopCard>
         return std::nullopt;
     };
     const auto frame_task = Task.get("StrongholdProtocol@Roi@ShopTierFrame");
-    if (!frame_task || frame_task->special_params.size() != 3) {
+    if (!frame_task || frame_task->special_params.size() != 5) {
         return {};
     }
     const auto& tier_frame = frame_task->roi;
     const int merge_distance = frame_task->special_params[0];
     const int text_distance = frame_task->special_params[1];
     const int name_distance = frame_task->special_params[2];
+    const int label_left = frame_task->special_params[3];
+    const int label_right = frame_task->special_params[4];
     const auto cost_roi = task_roi("StrongholdProtocol@Roi@ShopCostY");
     std::vector<ShopCard> cards;
     auto center = [](const Rect& r) {
@@ -1203,7 +1205,9 @@ std::vector<StrongholdProtocolTaskPlugin::ShopCard>
         for (const auto& tr : results) {
             const int cx = center(tr.rect);
             const int cy = center_y(tr.rect);
-            if (std::abs(cx - x) > text_distance) {
+            const bool label_row = (cy >= pact_lo && cy <= pact_hi) || (cy >= name_lo2 && cy <= name_hi2);
+            const bool label_belongs_to_card = cx >= x - label_left && cx <= x + label_right;
+            if (label_row ? !label_belongs_to_card : std::abs(cx - x) > text_distance) {
                 continue;
             }
             LogTrace << "shop tr card" << x << "text" << tr.text << "cx" << cx << "cy" << cy;
@@ -1481,11 +1485,13 @@ std::optional<StrongholdProtocolTaskPlugin::ShopCard> StrongholdProtocolTaskPlug
     std::tuple<bool, bool, std::pair<Group, int>, bool, int> best_score;
     for (const auto& card : cards) {
         const bool free = card.cost == 0;
-        if (!card.is_oper || card.empty || card.cost < 0 || card.cost > gold || (!free && card.tier < 5)) {
+        // 其他主题的卡面等阶可能未读出；先点开详情，再由购买前校验确认等阶。
+        if (!card.is_oper || card.empty || card.cost < 0 || card.cost > gold ||
+            (!free && card.tier > 0 && card.tier < 5)) {
             continue;
         }
         const bool suitable = can_buy_card(board, card, ShopPhase::Maxed, slots);
-        if (!free && !card.name.empty() && !suitable) {
+        if (!free && card.tier > 0 && !card.name.empty() && !suitable) {
             continue;
         }
         const auto copies = board.purchases.find(card.name);
@@ -1576,7 +1582,9 @@ StrongholdProtocolTaskPlugin::PurchaseResult StrongholdProtocolTaskPlugin::buy_o
 {
     const bool reward = phase == ShopPhase::PromotionReward;
     const int slots = card.cost > 0 && phase != ShopPhase::Opening ? slots_left(before).value_or(-1) : -1;
-    if ((phase == ShopPhase::FillVacancy || !card.name.empty()) && !can_buy_card(board, card, phase, slots)) {
+    const bool inspect_unknown_tier = phase == ShopPhase::Maxed && card.tier == 0;
+    if ((phase == ShopPhase::FillVacancy || (!card.name.empty() && !inspect_unknown_tier)) &&
+        !can_buy_card(board, card, phase, slots)) {
         return PurchaseResult::Skipped;
     }
     const auto gold0 = card.cost == 0 ? std::nullopt : read_gold(before);
