@@ -463,6 +463,14 @@
         "algorithm": "JustReturn",
         "specialParams": [60, 2, 3, 75, 4, 40, 3]
     },
+    "StrongholdProtocol@ShopCostBadgeLocate": {
+        "doc": "三种商店主题共用的费用菱形轮廓。参数依次为灰度上限、最小与最大宽度、最小与最大高度、最小轮廓面积百分比。",
+        "algorithm": "OcrDetect",
+        "text": [],
+        "action": "DoNothing",
+        "roi": [120, 510, 1013, 35],
+        "specialParams": [60, 25, 29, 19, 22, 65]
+    },
     "StrongholdProtocol@BenchDiff": {
         "doc": "买入或换人后用变暗区域定位新增方牌。参数依次为最小灰度差、闭运算核边长、差分方块最小边长。后两项单位为像素。",
         "algorithm": "JustReturn",

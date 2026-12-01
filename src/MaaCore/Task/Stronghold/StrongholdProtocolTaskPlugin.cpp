@@ -1059,6 +1059,38 @@ static std::vector<Rect> locate_tier_badges(const cv::Mat& image, const Rect& sc
     return badges;
 }
 
+static std::vector<int> locate_shop_cost_badges(const cv::Mat& image)
+{
+    // The cost diamonds retain the same silhouette across the shop skins,
+    // while tier badges can be squares, banners, or tilted cards.
+    const auto task = Task.get("StrongholdProtocol@ShopCostBadgeLocate");
+    if (!task || task->special_params.size() != 6 || image.empty() || image.type() != CV_8UC3) {
+        return {};
+    }
+    const auto roi = make_rect<cv::Rect>(task->roi) & cv::Rect(0, 0, image.cols, image.rows);
+    if (roi.empty()) {
+        return {};
+    }
+    const auto& p = task->special_params;
+    cv::Mat gray, dark;
+    cv::cvtColor(image(roi), gray, cv::COLOR_BGR2GRAY);
+    cv::threshold(gray, dark, p[0], 255, cv::THRESH_BINARY_INV);
+    std::vector<std::vector<cv::Point>> contours;
+    cv::findContours(dark, contours, cv::RETR_LIST, cv::CHAIN_APPROX_SIMPLE);
+    std::vector<int> centers;
+    for (const auto& contour : contours) {
+        const auto face = cv::boundingRect(contour);
+        if (face.width < p[1] || face.width > p[2] || face.height < p[3] || face.height > p[4] ||
+            cv::contourArea(contour) < face.area() * p[5] / 100.0) {
+            continue;
+        }
+        centers.emplace_back(roi.x + face.x + face.width / 2);
+    }
+    std::ranges::sort(centers);
+    centers.erase(std::unique(centers.begin(), centers.end()), centers.end());
+    return centers;
+}
+
 std::vector<StrongholdProtocolTaskPlugin::ShopCard>
     StrongholdProtocolTaskPlugin::read_shop_cards(const cv::Mat& image, const std::vector<ShopCard>& previous) const
 {
@@ -1080,7 +1112,7 @@ std::vector<StrongholdProtocolTaskPlugin::ShopCard>
         return std::nullopt;
     };
     const auto frame_task = Task.get("StrongholdProtocol@Roi@ShopTierFrame");
-    if (results.empty() || !frame_task || frame_task->special_params.size() != 3) {
+    if (!frame_task || frame_task->special_params.size() != 3) {
         return {};
     }
     const auto& tier_frame = frame_task->roi;
@@ -1118,6 +1150,11 @@ std::vector<StrongholdProtocolTaskPlugin::ShopCard>
     std::vector<int> card_xs;
     for (const auto& frame : locate_tier_badges(image, strip, tier_frame.width, tier_frame.height)) {
         card_xs.emplace_back(frame.x - tier_frame.x);
+    }
+    for (int x : locate_shop_cost_badges(image)) {
+        if (std::ranges::none_of(card_xs, [&](int current) { return std::abs(current - x) <= merge_distance; })) {
+            card_xs.emplace_back(x);
+        }
     }
     // 费用徽章在卡槽中央，可补全等阶方牌被遮住的卡位。
     for (const auto& row : results) {
