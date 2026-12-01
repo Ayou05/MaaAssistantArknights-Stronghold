@@ -1934,8 +1934,9 @@ bool StrongholdProtocolTaskPlugin::prep_phase(BoardState& board)
     auto image = ctrler()->get_image();
     auto shop = read_shop(image, board);
     int round = shop.round.value_or(-1);
-    if (round < 0) {
-        // 回合号识别失败：按已完成回合 +1 推进（首回合保底为 1），不因失败卡死在同一回合
+    if (round < 0 || round < board.round_done) {
+        // 回合号未读出或倒退：按已完成回合 +1 推进，不把 OCR 错读的旧回合重新处理。
+        LogWarn << "round OCR invalid or regressed" << round << "previous" << board.round_done;
         round = std::max(1, board.round_done + 1);
     }
     if (round == board.round_done) {
