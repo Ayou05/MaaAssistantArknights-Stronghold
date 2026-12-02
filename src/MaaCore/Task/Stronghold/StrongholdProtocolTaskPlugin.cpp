@@ -2083,6 +2083,13 @@ bool StrongholdProtocolTaskPlugin::prep_phase(BoardState& board)
             }
             upgrade_pending = true;
             if (!confirm.set_task_delay(150).set_retry_times(4).run()) {
+                // The button can still say "upgrade" when its cost is unreadable or
+                // unaffordable. No confirmation means no upgrade was started; keep
+                // the remaining preparation time for buying available operators.
+                upgrade_pending = false;
+                image = ctrler()->get_image();
+                shop = read_shop(image, board);
+                LogInfo << "shop upgrade unavailable; continue with operator cards";
                 break;
             }
             for (int retry = 0; retry < 2 && !need_exit(); ++retry) {
