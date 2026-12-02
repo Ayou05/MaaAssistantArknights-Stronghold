@@ -2124,11 +2124,19 @@ bool StrongholdProtocolTaskPlugin::prep_phase(BoardState& board)
 
     if (shop.maxed) {
         // 满级先领赠卡，再按本局偏好购买 V/VI 阶干员。
+        // 未知等阶逐卡点开核对时，一轮可能反复花数分钟检查低阶卡。
+        // 休整期有倒计时，留出时间部署并准备，而不是耗尽整轮再开战。
+        constexpr auto MaxedShopBudget = std::chrono::seconds(90);
+        const auto maxed_shop_started = std::chrono::steady_clock::now();
         std::string last_signature;
         std::vector<int> skipped_slots;
         bool refreshed = false;
         int same_count = 0;
         for (int i = 0; i < 40 && !need_exit(); ++i) {
+            if (std::chrono::steady_clock::now() - maxed_shop_started >= MaxedShopBudget) {
+                LogWarn << "maxed shop time budget reached; deploy and ready";
+                break;
+            }
             image = ctrler()->get_image();
             const auto gold = read_gold(image);
             auto cards = read_shop_cards(image);
