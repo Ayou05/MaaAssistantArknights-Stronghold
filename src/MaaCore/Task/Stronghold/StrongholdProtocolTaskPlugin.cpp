@@ -1647,7 +1647,9 @@ StrongholdProtocolTaskPlugin::PurchaseResult StrongholdProtocolTaskPlugin::buy_o
         }
         const auto cards = read_shop_cards(shop);
         const auto still_on_shelf = std::ranges::any_of(cards, [&](const ShopCard& c) {
-            return c.is_oper && !c.empty && std::abs(c.x - card.x) < 30 && c.cost == card.cost &&
+            // The selected card may lose its name/role OCR immediately after closing the panel.
+            // The unchanged slot badge, price and balance still prove no purchase happened.
+            return !c.empty && std::abs(c.x - card.x) < 30 && c.cost == card.cost &&
                    (c.name.empty() || c.name == selected_name || c.name == card.name);
         });
         return still_on_shelf ? PurchaseResult::Skipped : PurchaseResult::Failed;
