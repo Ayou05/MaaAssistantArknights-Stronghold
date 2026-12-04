@@ -514,7 +514,13 @@ def _run_cli(ev, args):
                 print(
                     f"  x={card['x']} cost={card['cost']} tier={card['tier']} "
                     f"oper={card['isOper']} empty={card['empty']} "
-                    f"name={card['name']!r} equipment={card['equipmentName']!r}"
+                    f"name={card['name']!r} equipment={card['equipmentName']!r} "
+                    f"unread={card.get('unreadReason') or '-'}"
+                )
+            for row in entry.get("ocrEvidence", []):
+                print(
+                    f"  OCR[{row['task']}] {row['text']!r} "
+                    f"score={row['score']:.3f} rect={row['rect']}"
                 )
     elif args.mode == "templ":
         roi = [int(v) for v in args.roi.split(",")] if args.roi else None
