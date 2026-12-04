@@ -1008,8 +1008,9 @@ StrongholdProtocolTaskPlugin::ShopInfo StrongholdProtocolTaskPlugin::read_shop(c
 }
 
 void StrongholdProtocolTaskPlugin::publish_shop_observation(
-    const cv::Mat& image, const ShopInfo& shop, int round, bool round_inferred,
-    const std::vector<ShopCard>& cards, const char* stage, bool used_previous)
+    const ShopInfo& shop, int round, bool round_inferred,
+    const std::vector<ShopCard>& cards, const char* stage,
+    std::optional<int> money, const char* money_source, bool used_previous)
 {
     // This is an observation for later decision replay, not six confirmed shop slots.
     // The card reader returns only detected x positions, and a missing detection is unknown.
@@ -1021,18 +1022,9 @@ void StrongholdProtocolTaskPlugin::publish_shop_observation(
     details["roundSource"] = round_inferred ? "ledger" : "frame";
     details["completeShelf"] = false;
     details["cardSource"] = used_previous ? "frameWithPrevious" : "frame";
-    const auto plausible_gold = [](std::optional<int> gold) { return gold && *gold >= 0 && *gold <= 99; };
-    if (const auto gold = read_number(image, "StrongholdProtocol@ShopGoldOcr"); plausible_gold(gold)) {
-        details["money"] = *gold;
-        details["moneySource"] = "frame";
-    }
-    else if (const auto gold = read_number(image, "StrongholdProtocol@ShopGoldWideOcr"); plausible_gold(gold)) {
-        details["money"] = *gold;
-        details["moneySource"] = "frameWide";
-    }
-    else {
-        details["moneySource"] = "unknown";
-    }
+    const bool money_readable = money && *money >= 0 && *money <= 99;
+    details["moneySource"] = money_readable ? money_source : "unknown";
+    if (money_readable) details["money"] = *money;
     if (shop.upgrade_cost) details["upgradeCost"] = *shop.upgrade_cost;
     details["maxed"] = shop.maxed;
 
@@ -2028,7 +2020,9 @@ bool StrongholdProtocolTaskPlugin::prep_phase(BoardState& board)
         while (opening.size() < 2 && !need_exit()) {
             const int remaining = 2 - static_cast<int>(opening.size());
             auto cards = read_shop_cards(image, previous);
-            publish_shop_observation(image, shop, round, round_inferred, cards, "opening", !previous.empty());
+            publish_shop_observation(shop, round, round_inferred, cards, "opening",
+                                     budget >= 0 ? std::optional(budget) : std::nullopt,
+                                     previous.empty() ? "shopReaderMayRetry" : "postActionReadMayRetry", !previous.empty());
             const bool reward_shop = is_reward_shop(cards);
             std::erase_if(cards, [&](const ShopCard& c) {
                 return (reward_shop && c.cost != 0) ||
@@ -2165,7 +2159,8 @@ bool StrongholdProtocolTaskPlugin::prep_phase(BoardState& board)
         if (!shop.maxed && !upgrade_pending && shop.gold != 0) {
             // 剩余资金买干员（资金不跨回合，不买装备）
             const auto cards = read_shop_cards(image);
-            publish_shop_observation(image, shop, round, round_inferred, cards, "afterUpgrade");
+            publish_shop_observation(shop, round, round_inferred, cards, "afterUpgrade", shop.gold,
+                                     "shopReaderMayRetry");
             for (const auto& card : cards) {
                 image = ctrler()->get_image();
                 const auto gold = read_gold(image);
@@ -2201,7 +2196,8 @@ bool StrongholdProtocolTaskPlugin::prep_phase(BoardState& board)
             image = ctrler()->get_image();
             const auto gold = read_gold(image);
             auto cards = read_shop_cards(image);
-            publish_shop_observation(image, shop, round, round_inferred, cards, "maxed");
+            publish_shop_observation(shop, round, round_inferred, cards, "maxed", gold,
+                                     "shopReaderMayRetry");
             std::string signature;
             for (const auto& card : cards) {
                 signature += card.name + ":" + std::to_string(card.cost) + ",";
