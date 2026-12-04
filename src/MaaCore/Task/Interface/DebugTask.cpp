@@ -23,6 +23,7 @@
 #include "Vision/MultiMatcher.h"
 #include "Vision/OCRer.h"
 #include "Vision/RegionOCRer.h"
+#include "Task/Stronghold/StrongholdProtocolTaskPlugin.h"
 
 asst::DebugTask::DebugTask(const AsstCallback& callback, Assistant* inst) :
     InterfaceTask(callback, inst, TaskType)
@@ -45,6 +46,9 @@ bool asst::DebugTask::run()
     }
     if (m_image_test_mode == "templ") {
         return image_test_templ();
+    }
+    if (m_image_test_mode == "stronghold_shop") {
+        return image_test_stronghold_shop();
     }
     return true;
 }
@@ -221,6 +225,9 @@ bool asst::DebugTask::set_params_impl(const json::value& params)
             }
         }
     }
+    else if (mode == "stronghold_shop") {
+        // The saved frame is the only input. The plugin uses its own task ROIs.
+    }
     else {
         LogError << __FUNCTION__ << "failed, unknown mode:" << mode;
         return false;
@@ -371,6 +378,33 @@ bool asst::DebugTask::image_test_ocr()
         catch (const std::exception& e) {
             all_ok = false;
             emit_eval_error("ocr", image_path, e.what());
+        }
+    }
+    return all_ok;
+}
+
+bool asst::DebugTask::image_test_stronghold_shop()
+{
+    bool all_ok = true;
+    auto plugin = register_plugin<StrongholdProtocolTaskPlugin>();
+    for (const auto& image_path : m_eval_images) {
+        try {
+            auto image_opt = load_eval_image(image_path);
+            if (!image_opt) {
+                all_ok = false;
+                emit_eval_error("stronghold_shop", image_path, "failed to load image");
+                continue;
+            }
+            json::object detail = plugin->debug_shop_cards(*image_opt);
+            detail["mode"] = "stronghold_shop";
+            detail["image"] = image_path;
+            LogInfo << __FUNCTION__ << image_path << detail.dumps();
+            callback(AsstMsg::SubTaskExtraInfo,
+                     json::object { { "what", "DebugImageTest" }, { "details", std::move(detail) } });
+        }
+        catch (const std::exception& e) {
+            all_ok = false;
+            emit_eval_error("stronghold_shop", image_path, e.what());
         }
     }
     return all_ok;

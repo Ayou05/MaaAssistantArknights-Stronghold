@@ -26,6 +26,10 @@ public:
     StrongholdProtocolTaskPlugin& set_runs(int runs) noexcept;
     StrongholdProtocolTaskPlugin& set_attempts(int attempts) noexcept;
 
+    // DebugTask only: replay the production shop card reader on a saved frame.
+    // This does not capture a frame or issue any game action.
+    json::object debug_shop_cards(const cv::Mat& image);
+
 protected:
     virtual bool _run() override;
 

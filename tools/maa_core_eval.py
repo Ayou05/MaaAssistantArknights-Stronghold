@@ -19,12 +19,14 @@
     ev.report(images=["1.png"], tasks=["xxx@Roguelike@StageEnter"])
     ev.pipeline(images=["1.png"], tasks=["A", "B"])   # 首命中 + 命中任务的 next 列表
     ev.ocr(images=["1.png"], roi=[100, 200, 300, 50]) # OCR 原始识别文本
+    ev.stronghold_shop(images=["1.png"])             # 卫戍商店卡位/费用/姓名完整组装
     ev.replay(images=["1.png", "2.png"], tasks=["A"]) # 按 next 链逐图推进
 
 用法二（命令行）::
 
     python tools/maa_core_eval.py --mode report --tasks "A,B" 1.png 2.png
     python tools/maa_core_eval.py --mode ocr --roi 100,200,300,50 1.png
+    python tools/maa_core_eval.py --mode stronghold_shop 1.png
     python tools/maa_core_eval.py --mode replay --tasks "A" 1.png 2.png 3.png
 
 macOS 仓库里没有模型时，指定完整的 MAA 资源包根目录（其下有 resource/onnx 和 PaddleOCR）：
@@ -222,6 +224,12 @@ class CoreEval:
             params["roi"] = list(roi)
         return self._run_task(params)
 
+    def stronghold_shop(self, images):
+        """保存的卫戍商店帧调用与实战相同的卡牌组装器；不连设备或执行购买。"""
+        return self._run_task(
+            {"mode": "stronghold_shop", "images": self._abs_images(images)}
+        )
+
     def templ(
         self, images, templates, threshold=None, roi=None, resize=None, task=None
     ):
@@ -408,7 +416,7 @@ def main():
     parser.add_argument("images", nargs="+", help="图片路径（可多张）")
     parser.add_argument(
         "--mode",
-        choices=["report", "pipeline", "ocr", "templ", "depot", "replay"],
+        choices=["report", "pipeline", "ocr", "stronghold_shop", "templ", "depot", "replay"],
         default="report",
     )
     parser.add_argument("--tasks", help="逗号分隔的任务名列表")
@@ -488,6 +496,21 @@ def _run_cli(ev, args):
             print(f"{pathlib.Path(entry['image']).name}:")
             for r in entry["results"]:
                 print(f"  {r['score']:.4f} {r['text']} {r['rect']}")
+    elif args.mode == "stronghold_shop":
+        for entry in ev.stronghold_shop(args.images):
+            if _print_entry_error(entry):
+                continue
+            print(
+                f"{pathlib.Path(entry['image']).name}: upgrade_x={entry['upgradeX']} "
+                f"cards={len(entry['cards'])} opening_pick_at_gold4={entry['openingPickAtGold4']!r} "
+                f"pick_x={entry['openingPickAtGold4X']}"
+            )
+            for card in entry["cards"]:
+                print(
+                    f"  x={card['x']} cost={card['cost']} tier={card['tier']} "
+                    f"oper={card['isOper']} empty={card['empty']} "
+                    f"name={card['name']!r} equipment={card['equipmentName']!r}"
+                )
     elif args.mode == "templ":
         roi = [int(v) for v in args.roi.split(",")] if args.roi else None
         resize = [int(v) for v in args.resize.split(",")] if args.resize else None

@@ -1333,6 +1333,41 @@ std::vector<StrongholdProtocolTaskPlugin::ShopCard>
     return cards;
 }
 
+json::object StrongholdProtocolTaskPlugin::debug_shop_cards(const cv::Mat& image)
+{
+    // read_shop() also reads money and may request a fresh device frame on a
+    // miss. Reproduce only its button-location step so this path stays offline.
+    m_upgrade_x.reset();
+    OCRer bottom(image);
+    bottom.set_task_info("StrongholdProtocol@ShopBottomOcr");
+    if (auto results = bottom.analyze(); results && !results->empty()) {
+        m_upgrade_x = results->front().rect.x + results->front().rect.width / 2;
+        for (const auto& row : *results) {
+            if (row.text == "maxed") {
+                m_upgrade_x = row.rect.x + row.rect.width / 2;
+                break;
+            }
+        }
+    }
+    const auto cards = read_shop_cards(image);
+    const auto opening = opening_pick(cards, 4, 2, BoardState {});
+    json::array serialized;
+    for (const auto& card : cards) {
+        serialized.emplace_back(json::object { { "x", card.x },
+                                               { "cost", card.cost },
+                                               { "tier", card.tier },
+                                               { "empty", card.empty },
+                                               { "isOper", card.is_oper },
+                                               { "name", card.name },
+                                               { "equipmentName", card.equipment_name },
+                                               { "nameLeft", card.name_left } });
+    }
+    return json::object { { "upgradeX", m_upgrade_x.value_or(-1) },
+                          { "openingPickAtGold4", opening ? opening->name : "" },
+                          { "openingPickAtGold4X", opening ? opening->x : -1 },
+                          { "cards", std::move(serialized) } };
+}
+
 std::optional<int> StrongholdProtocolTaskPlugin::field_medic_tier(const BoardState& board)
 {
     if (std::ranges::any_of(board.unconfirmed_tiles, [](const auto& entry) { return is_medic(entry.second); })) {
