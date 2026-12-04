@@ -2017,6 +2017,7 @@ bool StrongholdProtocolTaskPlugin::prep_phase(BoardState& board)
         int budget = shop.gold.value_or(-1);
         std::vector<int> failed_slots;
         std::vector<ShopCard> previous;
+        int unreadable_shelf_retries = 0;
         while (opening.size() < 2 && !need_exit()) {
             const int remaining = 2 - static_cast<int>(opening.size());
             auto cards = read_shop_cards(image, previous);
@@ -2030,6 +2031,13 @@ bool StrongholdProtocolTaskPlugin::prep_phase(BoardState& board)
             });
             auto pick = reward_shop ? shop_pick(cards, board, 0, -1) : opening_pick(cards, budget, remaining, board);
             if (!pick) {
+                // A single frame can miss every cost badge or label. Give the
+                // opening shelf one fresh read before treating it as unusable.
+                if (opening.empty() && cards.empty() && unreadable_shelf_retries++ < 1) {
+                    sleep(200);
+                    image = ctrler()->get_image();
+                    continue;
+                }
                 break;
             }
             previous = std::move(cards);
@@ -2069,6 +2077,12 @@ bool StrongholdProtocolTaskPlugin::prep_phase(BoardState& board)
         update_bench_roster(board, detect_bench_opers(image));
         reconcile_bench_copies(board);
         shop = read_shop(image, board);
+    }
+    if (!need_exit() && empty_field && opening.empty() && board.occ.empty() &&
+        slots_left(ctrler()->get_image()) == MaxDeploymentSlots) {
+        LogError << "opening shop yielded no deployable operator; leave money and preparation to the player";
+        save_img(utils::path("debug") / utils::path("stronghold"), false);
+        return false;
     }
     if (!shop.maxed) {
         // 关闭干员详情或升级后，整排商店会横移。连续两帧文字与位置一致后才使用按钮和费用。
