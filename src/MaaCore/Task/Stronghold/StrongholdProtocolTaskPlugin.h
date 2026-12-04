@@ -28,7 +28,7 @@ public:
 
     // DebugTask only: replay the production shop card reader on a saved frame.
     // This does not capture a frame or issue any game action.
-    json::object debug_shop_cards(const cv::Mat& image);
+    json::object debug_shop_cards(const cv::Mat& image, const std::string& held_name = {}, int money = 4);
 
 protected:
     virtual bool _run() override;
@@ -163,6 +163,9 @@ private:
     std::optional<int> read_gold(const cv::Mat& image);
     ShopInfo read_shop(const cv::Mat& image, BoardState& board);
     std::vector<ShopCard> read_shop_cards(const cv::Mat& image, const std::vector<ShopCard>& previous = {}) const;
+    static bool tracked_identities_complete(const BoardState& board);
+    static std::optional<ShopCard> pre_upgrade_promotion_pick(
+        const std::vector<ShopCard>& cards, const BoardState& board, int level, int money);
     json::value make_shop_observation(const cv::Mat& image, const ShopInfo& shop, const BoardState& board,
                                       int round, bool round_inferred, const std::vector<ShopCard>& cards,
                                       const char* stage, std::optional<int> money,

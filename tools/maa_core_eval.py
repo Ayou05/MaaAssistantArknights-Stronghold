@@ -224,10 +224,11 @@ class CoreEval:
             params["roi"] = list(roi)
         return self._run_task(params)
 
-    def stronghold_shop(self, images):
+    def stronghold_shop(self, images, held_name="", money=4):
         """保存的卫戍商店帧调用与实战相同的卡牌组装器；不连设备或执行购买。"""
         return self._run_task(
-            {"mode": "stronghold_shop", "images": self._abs_images(images)}
+            {"mode": "stronghold_shop", "images": self._abs_images(images),
+             "heldName": held_name, "money": money}
         )
 
     def templ(
@@ -434,6 +435,8 @@ def main():
         help="templ/depot 模式的 hit 判定阈值，默认取任务阈值或 0.8",
     )
     parser.add_argument("--roi", help="ocr/templ 模式的识别区域 x,y,w,h")
+    parser.add_argument("--held-name", default="", help="stronghold_shop：模拟已有两张普通同名干员")
+    parser.add_argument("--money", type=int, default=4, help="stronghold_shop：模拟可用资金，默认 4")
     parser.add_argument(
         "--resize",
         help="templ 模式的评估前缩放尺寸 w,h（先归一 1280x720 再缩放，与线上两级缩放一致）",
@@ -497,14 +500,15 @@ def _run_cli(ev, args):
             for r in entry["results"]:
                 print(f"  {r['score']:.4f} {r['text']} {r['rect']}")
     elif args.mode == "stronghold_shop":
-        for entry in ev.stronghold_shop(args.images):
+        for entry in ev.stronghold_shop(args.images, args.held_name, args.money):
             if _print_entry_error(entry):
                 continue
             print(
                 f"{pathlib.Path(entry['image']).name}: upgrade_x={entry['upgradeX']} "
                 f"cards={len(entry['cards'])} opening_pick_at_gold4={entry['openingPickAtGold4']!r} "
                 f"pick_x={entry['openingPickAtGold4X']} "
-                f"level={entry['observation'].get('level', 'unknown')}"
+                f"level={entry['observation'].get('level', 'unknown')} "
+                f"pre_upgrade_promotion={entry['preUpgradePromotion']!r}"
             )
             for card in entry["cards"]:
                 print(

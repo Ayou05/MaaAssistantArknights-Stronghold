@@ -43,6 +43,8 @@ private:
     std::vector<std::string> m_eval_tasks;
     std::vector<std::string> m_eval_templates;
     std::string m_eval_templ_task; // templ 模式的 Matcher 配置来源任务名（mask/method/roi 等取自它）
+    std::string m_eval_shop_held_name; // 商店离线回放：假设已持有两张普通同名干员
+    int m_eval_shop_money = 4;
     Rect m_eval_roi;
     double m_eval_threshold = TemplThresholdDefault;
     std::optional<std::pair<int, int>> m_eval_resize; // 1280x720 归一后的二级缩放尺寸（templ 模式）

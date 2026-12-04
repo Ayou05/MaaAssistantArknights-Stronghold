@@ -1137,6 +1137,32 @@ StrongholdProtocolTaskPlugin::ShopInfo StrongholdProtocolTaskPlugin::read_shop(c
     return info;
 }
 
+bool StrongholdProtocolTaskPlugin::tracked_identities_complete(const BoardState& board)
+{
+    return !board.unknown_displaced && board.displaced.empty() && board.unconfirmed_tiles.empty() &&
+           board.promotion_tiles.empty() && board.unread_level_tiles.empty() &&
+           std::ranges::all_of(board.bench_roster, [](const BenchSlot& slot) {
+               return slot.name && slot.rank;
+           });
+}
+
+std::optional<StrongholdProtocolTaskPlugin::ShopCard> StrongholdProtocolTaskPlugin::pre_upgrade_promotion_pick(
+    const std::vector<ShopCard>& cards, const BoardState& board, int level, int money)
+{
+    if (level != 5 || money <= 0 || !board.opening_finished || board.pending_deploy ||
+        !tracked_identities_complete(board)) return std::nullopt;
+    std::optional<ShopCard> best;
+    for (const auto& card : cards) {
+        if (!card.is_oper || card.empty || card.name.empty() || card.cost <= 0 || card.cost > money) continue;
+        const auto held = board.purchases.find(card.name);
+        if (held == board.purchases.end() || held->second.unmerged != 2) continue;
+        // Both candidates guarantee one promotion reward. Preserve more cash;
+        // name and deployment value still need a future strategy-aware planner.
+        if (!best || card.cost < best->cost || (card.cost == best->cost && card.x < best->x)) best = card;
+    }
+    return best;
+}
+
 json::value StrongholdProtocolTaskPlugin::make_shop_observation(
     const cv::Mat& image, const ShopInfo& shop, const BoardState& board,
     int round, bool round_inferred,
@@ -1179,12 +1205,7 @@ json::value StrongholdProtocolTaskPlugin::make_shop_observation(
     // a purchase instead of treating an incomplete roster as empty.
     json::object board_info { { "source", "maaTracker" },
                               { "identitiesComplete", (round == 1 || board.opening_finished) &&
-                                    !board.unknown_displaced && board.displaced.empty() &&
-                                    board.unconfirmed_tiles.empty() && board.promotion_tiles.empty() &&
-                                    board.unread_level_tiles.empty() &&
-                                    std::ranges::all_of(board.bench_roster, [](const BenchSlot& slot) {
-                                        return slot.name && slot.rank;
-                                    }) },
+                                    tracked_identities_complete(board) },
                               { "openingFinished", board.opening_finished },
                               { "roundDone", board.round_done },
                               { "pendingDeploy", board.pending_deploy } };
@@ -1516,7 +1537,8 @@ std::vector<StrongholdProtocolTaskPlugin::ShopCard>
     return cards;
 }
 
-json::object StrongholdProtocolTaskPlugin::debug_shop_cards(const cv::Mat& image)
+json::object StrongholdProtocolTaskPlugin::debug_shop_cards(
+    const cv::Mat& image, const std::string& held_name, int money)
 {
     // read_shop() also reads money and may request a fresh device frame on a
     // miss. Reproduce only its button-location step so this path stays offline.
@@ -1537,6 +1559,12 @@ json::object StrongholdProtocolTaskPlugin::debug_shop_cards(const cv::Mat& image
     shop.upgrade_x = m_upgrade_x;
     const auto cards = read_shop_cards(image);
     const auto opening = opening_pick(cards, 4, 2, BoardState {});
+    BoardState synthetic;
+    synthetic.opening_finished = true;
+    if (!held_name.empty()) synthetic.purchases[held_name].unmerged = 2;
+    const auto level = shop.maxed ? std::optional { 6 } :
+        shop.upgrade_x ? read_shop_level(image, *shop.upgrade_x) : std::nullopt;
+    const auto pre_upgrade = level ? pre_upgrade_promotion_pick(cards, synthetic, *level, money) : std::nullopt;
     auto observation = make_shop_observation(image, shop, BoardState {}, 0, true,
                                              cards, "debug", std::nullopt, "unknown");
     json::array serialized;
@@ -1553,6 +1581,8 @@ json::object StrongholdProtocolTaskPlugin::debug_shop_cards(const cv::Mat& image
     return json::object { { "upgradeX", m_upgrade_x.value_or(-1) },
                           { "openingPickAtGold4", opening ? opening->name : "" },
                           { "openingPickAtGold4X", opening ? opening->x : -1 },
+                          { "preUpgradePromotion", pre_upgrade ? pre_upgrade->name : "" },
+                          { "preUpgradePromotionX", pre_upgrade ? pre_upgrade->x : -1 },
                           { "observation", observation["details"] },
                           { "cards", std::move(serialized) } };
 }
@@ -2340,6 +2370,29 @@ bool StrongholdProtocolTaskPlugin::prep_phase(BoardState& board)
         LogError << "opening shop yielded no deployable operator; leave money and preparation to the player";
         save_img(utils::path("debug") / utils::path("stronghold"), false);
         return false;
+    }
+    if (!shop.maxed && shop.upgrade_x && shop.gold && *shop.gold > 0) {
+        const auto level = read_shop_level(image, *shop.upgrade_x);
+        if (level == 5) {
+            const auto cards = read_shop_cards(image);
+            if (const auto third = pre_upgrade_promotion_pick(cards, board, *level, *shop.gold)) {
+                publish_shop_observation(image, shop, board, round, round_inferred, cards,
+                                         "beforePromotion", shop.gold, "shopReaderMayRetry");
+                auto event = basic_info_with_what("StrongholdPreUpgradePromotion");
+                event["details"] = json::object { { "round", round }, { "operator", third->name },
+                                                   { "shopX", third->x }, { "cost", third->cost },
+                                                   { "money", *shop.gold }, { "level", *level } };
+                callback(AsstMsg::SubTaskExtraInfo, event);
+                if (buy_and_deploy(board, *third, ShopPhase::Early) != PurchaseResult::Bought) {
+                    LogWarn << "pre-upgrade promotion purchase failed; stop before losing third copy" << third->name;
+                    return false;
+                }
+                image = ctrler()->get_image();
+                update_bench_roster(board, detect_bench_opers(image));
+                reconcile_bench_copies(board);
+                shop = read_shop(image, board);
+            }
+        }
     }
     if (!shop.maxed) {
         // 关闭干员详情或升级后，整排商店会横移。连续两帧文字与位置一致后才使用按钮和费用。

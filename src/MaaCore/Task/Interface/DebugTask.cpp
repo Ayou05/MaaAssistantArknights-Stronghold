@@ -154,6 +154,8 @@ bool asst::DebugTask::set_params_impl(const json::value& params)
     std::vector<std::string> tasks;
     std::vector<std::string> templates;
     std::string templ_task;
+    std::string shop_held_name;
+    int shop_money = 4;
     Rect roi;
     double threshold = TemplThresholdDefault;
     std::optional<std::pair<int, int>> resize;
@@ -226,7 +228,11 @@ bool asst::DebugTask::set_params_impl(const json::value& params)
         }
     }
     else if (mode == "stronghold_shop") {
-        // The saved frame is the only input. The plugin uses its own task ROIs.
+        // Optional synthetic holdings exercise the pre-upgrade choice against
+        // a real saved frame. They do not assert what was held in that run.
+        shop_held_name = params.get("heldName", std::string {});
+        shop_money = params.get("money", 4);
+        if (shop_money < 0) return false;
     }
     else {
         LogError << __FUNCTION__ << "failed, unknown mode:" << mode;
@@ -238,6 +244,8 @@ bool asst::DebugTask::set_params_impl(const json::value& params)
     m_eval_tasks = std::move(tasks);
     m_eval_templates = std::move(templates);
     m_eval_templ_task = std::move(templ_task);
+    m_eval_shop_held_name = std::move(shop_held_name);
+    m_eval_shop_money = shop_money;
     m_eval_roi = roi;
     m_eval_threshold = threshold;
     m_eval_resize = resize;
@@ -395,7 +403,7 @@ bool asst::DebugTask::image_test_stronghold_shop()
                 emit_eval_error("stronghold_shop", image_path, "failed to load image");
                 continue;
             }
-            json::object detail = plugin->debug_shop_cards(*image_opt);
+            json::object detail = plugin->debug_shop_cards(*image_opt, m_eval_shop_held_name, m_eval_shop_money);
             detail["mode"] = "stronghold_shop";
             detail["image"] = image_path;
             LogInfo << __FUNCTION__ << image_path << detail.dumps();
