@@ -2371,29 +2371,6 @@ bool StrongholdProtocolTaskPlugin::prep_phase(BoardState& board)
         save_img(utils::path("debug") / utils::path("stronghold"), false);
         return false;
     }
-    if (!shop.maxed && shop.upgrade_x && shop.gold && *shop.gold > 0) {
-        const auto level = read_shop_level(image, *shop.upgrade_x);
-        if (level == 5) {
-            const auto cards = read_shop_cards(image);
-            if (const auto third = pre_upgrade_promotion_pick(cards, board, *level, *shop.gold)) {
-                publish_shop_observation(image, shop, board, round, round_inferred, cards,
-                                         "beforePromotion", shop.gold, "shopReaderMayRetry");
-                auto event = basic_info_with_what("StrongholdPreUpgradePromotion");
-                event["details"] = json::object { { "round", round }, { "operator", third->name },
-                                                   { "shopX", third->x }, { "cost", third->cost },
-                                                   { "money", *shop.gold }, { "level", *level } };
-                callback(AsstMsg::SubTaskExtraInfo, event);
-                if (buy_and_deploy(board, *third, ShopPhase::Early) != PurchaseResult::Bought) {
-                    LogWarn << "pre-upgrade promotion purchase failed; stop before losing third copy" << third->name;
-                    return false;
-                }
-                image = ctrler()->get_image();
-                update_bench_roster(board, detect_bench_opers(image));
-                reconcile_bench_copies(board);
-                shop = read_shop(image, board);
-            }
-        }
-    }
     if (!shop.maxed) {
         // 关闭干员详情或升级后，整排商店会横移。连续两帧文字与位置一致后才使用按钮和费用。
         const auto settled_button = [&](bool after_confirm) -> std::optional<TextRect> {
@@ -2423,11 +2400,34 @@ bool StrongholdProtocolTaskPlugin::prep_phase(BoardState& board)
         auto button = settled_button(false);
         shop = read_shop(image, board);
         for (int i = 0; i < 8 && button && !shop.maxed && !need_exit(); ++i) {
+            const int visible_level = level(*button);
+            if (visible_level == 5 && shop.gold && *shop.gold > 0) {
+                const auto cards = read_shop_cards(image);
+                if (const auto third = pre_upgrade_promotion_pick(cards, board, visible_level, *shop.gold)) {
+                    publish_shop_observation(image, shop, board, round, round_inferred, cards,
+                                             "beforePromotion", shop.gold, "shopReaderMayRetry");
+                    auto event = basic_info_with_what("StrongholdPreUpgradePromotion");
+                    event["details"] = json::object { { "round", round }, { "operator", third->name },
+                                                       { "shopX", third->x }, { "cost", third->cost },
+                                                       { "money", *shop.gold }, { "level", visible_level } };
+                    callback(AsstMsg::SubTaskExtraInfo, event);
+                    if (buy_and_deploy(board, *third, ShopPhase::Early) != PurchaseResult::Bought) {
+                        LogWarn << "pre-upgrade promotion purchase failed; stop before losing third copy" << third->name;
+                        return false;
+                    }
+                    image = ctrler()->get_image();
+                    update_bench_roster(board, detect_bench_opers(image));
+                    reconcile_bench_copies(board);
+                    button = settled_button(false);
+                    shop = read_shop(image, board);
+                    continue;
+                }
+            }
             if (shop.gold && shop.upgrade_cost && *shop.gold < *shop.upgrade_cost) {
                 break;
             }
             const ShopInfo before = shop;
-            const int old_level = level(*button);
+            const int old_level = visible_level;
             ProcessTask confirm(*this, { "StrongholdProtocol@UpgradeConfirmClick" });
             if (button->text == "confirm") {
                 confirm.set_reusable_image(image);
