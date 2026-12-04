@@ -1007,6 +1007,48 @@ StrongholdProtocolTaskPlugin::ShopInfo StrongholdProtocolTaskPlugin::read_shop(c
     return info;
 }
 
+void StrongholdProtocolTaskPlugin::publish_shop_observation(
+    const cv::Mat& image, const ShopInfo& shop, int round, bool round_inferred,
+    const std::vector<ShopCard>& cards, const char* stage, bool used_previous)
+{
+    // This is an observation for later decision replay, not six confirmed shop slots.
+    // The card reader returns only detected x positions, and a missing detection is unknown.
+    auto info = basic_info_with_what("StrongholdShopObservation");
+    auto& details = info["details"];
+    details["schemaVersion"] = 1;
+    details["stage"] = stage;
+    details["round"] = round;
+    details["roundSource"] = round_inferred ? "ledger" : "frame";
+    details["completeShelf"] = false;
+    details["cardSource"] = used_previous ? "frameWithPrevious" : "frame";
+    const auto plausible_gold = [](std::optional<int> gold) { return gold && *gold >= 0 && *gold <= 99; };
+    if (const auto gold = read_number(image, "StrongholdProtocol@ShopGoldOcr"); plausible_gold(gold)) {
+        details["money"] = *gold;
+        details["moneySource"] = "frame";
+    }
+    else if (const auto gold = read_number(image, "StrongholdProtocol@ShopGoldWideOcr"); plausible_gold(gold)) {
+        details["money"] = *gold;
+        details["moneySource"] = "frameWide";
+    }
+    else {
+        details["moneySource"] = "unknown";
+    }
+    if (shop.upgrade_cost) details["upgradeCost"] = *shop.upgrade_cost;
+    details["maxed"] = shop.maxed;
+
+    json::array observed;
+    for (const auto& card : cards) {
+        json::object item { { "x", card.x }, { "empty", card.empty } };
+        if (card.cost >= 0) item["cost"] = card.cost;
+        if (card.tier > 0) item["tier"] = card.tier;
+        if (card.is_oper && !card.name.empty()) item["operator"] = card.name;
+        item["status"] = card.empty ? "empty" : card.is_oper && !card.name.empty() ? "namedOperator" : "unresolved";
+        observed.emplace_back(std::move(item));
+    }
+    details["observedCards"] = std::move(observed);
+    callback(AsstMsg::SubTaskExtraInfo, info);
+}
+
 static std::vector<Rect> locate_tier_badges(const cv::Mat& image, const Rect& scan, int width, int height)
 {
     const auto task = Task.get("StrongholdProtocol@TierBadgeLocate");
@@ -1941,10 +1983,12 @@ bool StrongholdProtocolTaskPlugin::prep_phase(BoardState& board)
     auto image = ctrler()->get_image();
     auto shop = read_shop(image, board);
     int round = shop.round.value_or(-1);
+    bool round_inferred = false;
     if (round < 0 || round < board.round_done) {
         // 回合号未读出或倒退：按已完成回合 +1 推进，不把 OCR 错读的旧回合重新处理。
         LogWarn << "round OCR invalid or regressed" << round << "previous" << board.round_done;
         round = std::max(1, board.round_done + 1);
+        round_inferred = true;
     }
     if (round == board.round_done) {
         // 本回合已处理但仍停在准备界面：说明上次 ｢准备就绪｣ 未生效，
@@ -1984,6 +2028,7 @@ bool StrongholdProtocolTaskPlugin::prep_phase(BoardState& board)
         while (opening.size() < 2 && !need_exit()) {
             const int remaining = 2 - static_cast<int>(opening.size());
             auto cards = read_shop_cards(image, previous);
+            publish_shop_observation(image, shop, round, round_inferred, cards, "opening", !previous.empty());
             const bool reward_shop = is_reward_shop(cards);
             std::erase_if(cards, [&](const ShopCard& c) {
                 return (reward_shop && c.cost != 0) ||
@@ -2119,7 +2164,9 @@ bool StrongholdProtocolTaskPlugin::prep_phase(BoardState& board)
         }
         if (!shop.maxed && !upgrade_pending && shop.gold != 0) {
             // 剩余资金买干员（资金不跨回合，不买装备）
-            for (const auto& card : read_shop_cards(image)) {
+            const auto cards = read_shop_cards(image);
+            publish_shop_observation(image, shop, round, round_inferred, cards, "afterUpgrade");
+            for (const auto& card : cards) {
                 image = ctrler()->get_image();
                 const auto gold = read_gold(image);
                 if (gold == 0) {
@@ -2154,6 +2201,7 @@ bool StrongholdProtocolTaskPlugin::prep_phase(BoardState& board)
             image = ctrler()->get_image();
             const auto gold = read_gold(image);
             auto cards = read_shop_cards(image);
+            publish_shop_observation(image, shop, round, round_inferred, cards, "maxed");
             std::string signature;
             for (const auto& card : cards) {
                 signature += card.name + ":" + std::to_string(card.cost) + ",";

@@ -157,6 +157,8 @@ private:
     std::optional<int> read_gold(const cv::Mat& image);
     ShopInfo read_shop(const cv::Mat& image, BoardState& board);
     std::vector<ShopCard> read_shop_cards(const cv::Mat& image, const std::vector<ShopCard>& previous = {}) const;
+    void publish_shop_observation(const cv::Mat& image, const ShopInfo& shop, int round, bool round_inferred,
+                                  const std::vector<ShopCard>& cards, const char* stage, bool used_previous = false);
     static bool is_reward_shop(const std::vector<ShopCard>& cards);
     static void record_promotion(BoardState& board, const ShopCard& card, std::optional<int> slots_freed);
     static void resolve_promotion_tile(BoardState& board, const std::string& key, bool occupied);
