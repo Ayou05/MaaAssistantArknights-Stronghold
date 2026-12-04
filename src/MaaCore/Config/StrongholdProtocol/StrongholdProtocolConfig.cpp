@@ -113,6 +113,20 @@ bool asst::StrongholdProtocolConfig::parse_purchase(const json::value& json, boo
             purchase.squad_blacklist = std::move(names);
         }
     }
+    if (const auto entries = json.find("equipment_names")) {
+        if (!entries->is_array()) {
+            LogError << __FUNCTION__ << "equipment_names must be an array";
+            return false;
+        }
+        std::unordered_set<std::string> names;
+        for (const auto& entry : entries->as_array()) {
+            if (!entry.is_string() || entry.as_string().empty() || !names.emplace(entry.as_string()).second) {
+                LogError << __FUNCTION__ << "invalid equipment name" << entry;
+                return false;
+            }
+        }
+        m_equipment_names = std::move(names);
+    }
     m_purchase = std::move(purchase);
     return true;
 }

@@ -57,6 +57,7 @@ private:
         bool empty = false;   // 空位
         bool is_oper = false; // 是干员（非装备）
         std::string name;     // 干员名（可能为空）
+        std::string equipment_name; // 已核对目录中的装备名；不参与自动购买
         int name_left = -1;   // 卡面全名的左边界，用于比对同一架上的卡槽
     };
 

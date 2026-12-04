@@ -32,6 +32,8 @@ public:
 
     bool is_substitute(const std::string& name) const { return m_purchase.substitutes.contains(name); }
 
+    bool is_equipment_name(const std::string& name) const { return m_equipment_names.contains(name); }
+
     bool is_squad_blacklisted(const std::string& name) const { return m_purchase.squad_blacklist.contains(name); }
 
     bool is_six_star(const std::string& name) const;
@@ -62,6 +64,7 @@ private:
     Purchase::Oper season_oper(const std::string& name) const;
     bool parse_purchase(const json::value& json, bool custom);
     Purchase m_purchase;
+    std::unordered_set<std::string> m_equipment_names;
     StrongholdTierBadgeConfig m_tier_badges;
     StrongholdTiles m_tiles;
     StrongholdStrategyGrid m_strategy_grid {};

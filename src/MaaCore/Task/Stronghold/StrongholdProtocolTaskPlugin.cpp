@@ -1022,7 +1022,17 @@ void StrongholdProtocolTaskPlugin::publish_shop_observation(
     details["stage"] = stage;
     details["round"] = round;
     details["roundSource"] = round_inferred ? "ledger" : "frame";
-    details["completeShelf"] = false;
+    bool six_slots = cards.size() == 6;
+    for (size_t slot = 1; slot < cards.size(); ++slot) {
+        const int gap = cards[slot].x - cards[slot - 1].x;
+        six_slots &= gap >= 145 && gap <= 180;
+    }
+    const bool complete_shelf = shop.maxed && !used_previous && six_slots &&
+        !cards.front().empty && !cards.front().equipment_name.empty() && cards.front().cost >= 0 &&
+        std::ranges::all_of(cards.begin() + 1, cards.end(), [](const ShopCard& card) {
+            return !card.empty && card.is_oper && !card.name.empty() && card.cost >= 0;
+        });
+    details["completeShelf"] = complete_shelf;
     details["cardSource"] = used_previous ? "frameWithPrevious" : "frame";
     const bool money_readable = money && *money >= 0 && *money <= 99;
     details["moneySource"] = money_readable ? money_source : "unknown";
@@ -1031,12 +1041,16 @@ void StrongholdProtocolTaskPlugin::publish_shop_observation(
     details["maxed"] = shop.maxed;
 
     json::array observed;
-    for (const auto& card : cards) {
+    for (size_t slot = 0; slot < cards.size(); ++slot) {
+        const auto& card = cards[slot];
         json::object item { { "x", card.x }, { "empty", card.empty } };
+        if (complete_shelf) item["shopSlot"] = static_cast<int>(slot);
         if (card.cost >= 0) item["cost"] = card.cost;
         if (card.tier > 0) item["tier"] = card.tier;
         if (card.is_oper && !card.name.empty()) item["operator"] = card.name;
-        item["status"] = card.empty ? "empty" : card.is_oper && !card.name.empty() ? "namedOperator" : "unresolved";
+        if (!card.is_oper && !card.equipment_name.empty()) item["equipment"] = card.equipment_name;
+        item["status"] = card.empty ? "empty" : card.is_oper && !card.name.empty() ? "namedOperator"
+            : !card.is_oper && !card.equipment_name.empty() ? "namedEquipment" : "unresolved";
         observed.emplace_back(std::move(item));
     }
     details["observedCards"] = std::move(observed);
@@ -1265,6 +1279,11 @@ std::vector<StrongholdProtocolTaskPlugin::ShopCard>
                 card.name = tr.text;
                 card.name_left = tr.rect.x;
                 LogTrace << "shop name matched" << tr.text << "card" << x;
+            }
+            else if (cy >= name_lo2 && cy <= name_hi2 && card.equipment_name.empty() &&
+                     StrongholdProtocol.is_equipment_name(tr.text)) {
+                card.equipment_name = tr.text;
+                LogTrace << "shop equipment matched" << tr.text << "card" << x;
             }
         }
         if (const auto it = recovered.find(x); it != recovered.end()) {
