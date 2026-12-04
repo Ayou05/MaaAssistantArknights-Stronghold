@@ -301,6 +301,7 @@ private:
     int m_attempts = 0; // 总局数上限（胜负都算），0 = 不限
     int m_cleared = 0;
     int m_attempted = 0;
+    int m_opening_frame_attempt = -1; // 每局确认信息页只保存一张，供外部读取禁用盟约。
     std::string m_current_strategy;
     bool m_bench_shop_unconfirmed = false; // 点选备战席后，商店恢复前不能按原布局操作。
     std::optional<Point> m_last_tile;      // 最近部署的格子，朝向设置卡住时补设用

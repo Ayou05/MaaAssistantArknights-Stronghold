@@ -83,6 +83,7 @@ bool StrongholdProtocolTaskPlugin::_run()
     LogTraceFunction;
 
     BoardState board;
+    m_opening_frame_attempt = -1;
     m_bench_shop_unconfirmed = false;
     m_last_tile.reset();
     // 选定策略、推进到新回合或结算时刷新进度，战斗和过场保留原来的计时。
@@ -145,9 +146,26 @@ bool StrongholdProtocolTaskPlugin::_run()
         case Scene::BattleTimeout:
             ProcessTask(*this, { "StrongholdProtocol@BattleTimeout" }).set_retry_times(0).run();
             break;
-        case Scene::ConfirmInfo:
+        case Scene::ConfirmInfo: {
+            // 现成的开局信息识别器需要这一页的原图。保存失败不影响 MAA 原有流程。
+            const int attempt = m_attempted + 1;
+            if (m_opening_frame_attempt != attempt && !image.empty()) {
+                const auto relative = utils::path("debug/stronghold") /
+                    utils::path("opening-" + std::to_string(attempt) + ".png");
+                const auto absolute = UserDir.get() / relative;
+                std::error_code ec;
+                std::filesystem::create_directories(absolute.parent_path(), ec);
+                if (!ec && MAA_NS::imwrite(absolute, image)) {
+                    auto info = basic_info_with_what("StrongholdOpeningFrame");
+                    info["details"]["attempt"] = attempt;
+                    info["details"]["relativePath"] = relative.generic_string();
+                    callback(AsstMsg::SubTaskExtraInfo, info);
+                    m_opening_frame_attempt = attempt;
+                }
+            }
             click_template("StrongholdProtocol@Nav@ReadyScreen");
             break;
+        }
         case Scene::CustomSquad:
             // 自选编队页：pick_squad 按权重选人后自行点确认
             pick_squad(board);
@@ -1174,6 +1192,7 @@ json::value StrongholdProtocolTaskPlugin::make_shop_observation(
     auto info = basic_info_with_what("StrongholdShopObservation");
     auto& details = info["details"];
     details["schemaVersion"] = 2;
+    details["attempt"] = m_attempted + 1;
     details["stage"] = stage;
     details["round"] = round;
     details["roundSource"] = round_inferred ? "ledger" : "frame";
