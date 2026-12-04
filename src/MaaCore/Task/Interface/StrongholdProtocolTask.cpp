@@ -59,8 +59,14 @@ bool asst::StrongholdProtocolTask::set_params(const json::value& params)
         Log.error("set_params failed, invalid stronghold protocol attempts:", attempts);
         return false;
     }
+    if (params.exists("externalShopDecisions") && !params.at("externalShopDecisions").is_boolean()) {
+        Log.error("set_params failed, externalShopDecisions must be boolean");
+        return false;
+    }
+    const bool external_shop_decisions = params.get("externalShopDecisions", false);
 
     m_stronghold_task_ptr->set_tasks({ "StrongholdProtocol@Farm@Begin" });
-    m_plugin_ptr->set_target(target).set_runs(runs).set_attempts(attempts);
+    m_plugin_ptr->set_target(target).set_runs(runs).set_attempts(attempts)
+        .set_external_shop_decisions(external_shop_decisions);
     return true;
 }

@@ -25,6 +25,7 @@ public:
     StrongholdProtocolTaskPlugin& set_target(int target) noexcept;
     StrongholdProtocolTaskPlugin& set_runs(int runs) noexcept;
     StrongholdProtocolTaskPlugin& set_attempts(int attempts) noexcept;
+    StrongholdProtocolTaskPlugin& set_external_shop_decisions(bool enabled) noexcept;
 
     // DebugTask only: replay the production shop card reader on a saved frame.
     // This does not capture a frame or issue any game action.
@@ -169,11 +170,13 @@ private:
     json::value make_shop_observation(const cv::Mat& image, const ShopInfo& shop, const BoardState& board,
                                       int round, bool round_inferred, const std::vector<ShopCard>& cards,
                                       const char* stage, std::optional<int> money,
-                                      const char* money_source, bool used_previous = false);
+                                      const char* money_source, bool used_previous = false, int request_id = 0);
     void publish_shop_observation(const cv::Mat& image, const ShopInfo& shop, const BoardState& board,
                                   int round, bool round_inferred,
                                   const std::vector<ShopCard>& cards, const char* stage,
-                                  std::optional<int> money, const char* money_source, bool used_previous = false);
+                                  std::optional<int> money, const char* money_source, bool used_previous = false,
+                                  int request_id = 0);
+    std::optional<json::value> wait_external_shop_decision(int request_id) const;
     static bool is_reward_shop(const std::vector<ShopCard>& cards);
     static void record_promotion(BoardState& board, const ShopCard& card, std::optional<int> slots_freed);
     static void resolve_promotion_tile(BoardState& board, const std::string& key, bool occupied);
@@ -297,6 +300,8 @@ private:
     static std::optional<int> measure_grid_shift(const cv::Mat& before, const cv::Mat& after);
 
     int m_target = 3;   // 3 = 金色角标，6 = 彩色角标
+    bool m_external_shop_decisions = false;
+    int m_shop_decision_request = 0;
     int m_runs = 60;    // 目标通关局数
     int m_attempts = 0; // 总局数上限（胜负都算），0 = 不限
     int m_cleared = 0;

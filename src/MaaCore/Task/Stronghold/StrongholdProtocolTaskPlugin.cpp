@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
 #include <tuple>
 
 namespace asst
@@ -75,6 +76,12 @@ StrongholdProtocolTaskPlugin& StrongholdProtocolTaskPlugin::set_runs(int runs) n
 StrongholdProtocolTaskPlugin& StrongholdProtocolTaskPlugin::set_attempts(int attempts) noexcept
 {
     m_attempts = attempts;
+    return *this;
+}
+
+StrongholdProtocolTaskPlugin& StrongholdProtocolTaskPlugin::set_external_shop_decisions(bool enabled) noexcept
+{
+    m_external_shop_decisions = enabled;
     return *this;
 }
 
@@ -1185,13 +1192,14 @@ json::value StrongholdProtocolTaskPlugin::make_shop_observation(
     const cv::Mat& image, const ShopInfo& shop, const BoardState& board,
     int round, bool round_inferred,
     const std::vector<ShopCard>& cards, const char* stage,
-    std::optional<int> money, const char* money_source, bool used_previous)
+    std::optional<int> money, const char* money_source, bool used_previous, int request_id)
 {
     // This is an observation for later decision replay, not six confirmed shop slots.
     // The card reader returns only detected x positions, and a missing detection is unknown.
     auto info = basic_info_with_what("StrongholdShopObservation");
     auto& details = info["details"];
     details["schemaVersion"] = 2;
+    if (request_id > 0) details["decisionRequestId"] = request_id;
     details["attempt"] = m_attempted + 1;
     details["stage"] = stage;
     details["round"] = round;
@@ -1279,10 +1287,31 @@ json::value StrongholdProtocolTaskPlugin::make_shop_observation(
 void StrongholdProtocolTaskPlugin::publish_shop_observation(
     const cv::Mat& image, const ShopInfo& shop, const BoardState& board,
     int round, bool round_inferred, const std::vector<ShopCard>& cards,
-    const char* stage, std::optional<int> money, const char* money_source, bool used_previous)
+    const char* stage, std::optional<int> money, const char* money_source, bool used_previous, int request_id)
 {
     callback(AsstMsg::SubTaskExtraInfo, make_shop_observation(
-        image, shop, board, round, round_inferred, cards, stage, money, money_source, used_previous));
+        image, shop, board, round, round_inferred, cards, stage, money, money_source, used_previous, request_id));
+}
+
+std::optional<json::value> StrongholdProtocolTaskPlugin::wait_external_shop_decision(int request_id) const
+{
+    const auto file = UserDir.get() / utils::path("debug") / utils::path("stronghold") /
+        utils::path("decisions") / utils::path(std::to_string(request_id) + ".json");
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+    while (!need_exit() && std::chrono::steady_clock::now() < deadline) {
+        if (std::filesystem::is_regular_file(file)) {
+            auto response = json::open(file, true, true);
+            std::error_code ignored;
+            std::filesystem::remove(file, ignored);
+            if (response && response->get("schemaVersion", 0) == 1 &&
+                response->get("decisionRequestId", 0) == request_id) return response;
+            LogWarn << "external shop decision invalid for request" << request_id;
+            return std::nullopt;
+        }
+        sleep(50);
+    }
+    LogWarn << "external shop decision timed out for request" << request_id;
+    return std::nullopt;
 }
 
 static std::vector<Rect> locate_tier_badges(const cv::Mat& image, const Rect& scan, int width, int height)
@@ -2553,8 +2582,16 @@ bool StrongholdProtocolTaskPlugin::prep_phase(BoardState& board)
             image = ctrler()->get_image();
             const auto gold = read_gold(image);
             auto cards = read_shop_cards(image);
+            const auto full_cards = cards;
+            const bool named_shelf = cards.size() == 6 && !cards.front().equipment_name.empty() &&
+                std::ranges::all_of(cards.begin() + 1, cards.end(), [](const ShopCard& card) {
+                    return card.is_oper && !card.empty && !card.name.empty() && card.cost >= 0;
+                });
+            const int decision_request = m_external_shop_decisions && gold && named_shelf
+                ? ++m_shop_decision_request : 0;
             publish_shop_observation(image, shop, board, round, round_inferred, cards, "maxed", gold,
-                                     "shopReaderMayRetry");
+                                     "shopReaderMayRetry", false, decision_request);
+            const auto external = decision_request ? wait_external_shop_decision(decision_request) : std::nullopt;
             std::string signature;
             for (const auto& card : cards) {
                 signature += card.name + ":" + std::to_string(card.cost) + ",";
@@ -2581,7 +2618,35 @@ bool StrongholdProtocolTaskPlugin::prep_phase(BoardState& board)
             }
             const int available = slots_left(image).value_or(-1);
             auto phase = ShopPhase::Maxed;
-            auto pick = shop_pick(cards, board, gold.value_or(99), available);
+            std::optional<ShopCard> pick;
+            if (external && gold) {
+                const auto kind = external->get("kind", std::string {});
+                if (external->get("money", -1) == *gold && kind == "hold") {
+                    LogInfo << "external shop decision: hold" << decision_request;
+                    break;
+                }
+                if (kind == "buy") {
+                    const int slot = external->get("shopSlot", -1);
+                    const int cost = external->get("cost", -1);
+                    const auto name = external->get("operator", std::string {});
+                    if (external->get("money", -1) == *gold && slot > 0 &&
+                        slot < static_cast<int>(full_cards.size()) && cost >= 0 && cost <= *gold &&
+                        full_cards[slot].is_oper && !full_cards[slot].empty &&
+                        full_cards[slot].name == name && full_cards[slot].cost == cost &&
+                        std::ranges::any_of(cards, [&](const ShopCard& card) { return card.x == full_cards[slot].x; }) &&
+                        can_buy_card(board, full_cards[slot], ShopPhase::Maxed, available)) {
+                        pick = full_cards[slot];
+                        LogInfo << "external shop decision: buy" << decision_request << name << cost;
+                    }
+                    else {
+                        LogWarn << "external shop buy did not match current shelf" << decision_request;
+                    }
+                }
+            }
+            if (!pick) {
+                if (decision_request) LogInfo << "external shop decision declined; use MAA picker" << decision_request;
+                pick = shop_pick(cards, board, gold.value_or(99), available);
+            }
             if (!pick && gold) {
                 phase = ShopPhase::FillVacancy;
                 pick = vacancy_pick(cards, board, *gold, available);
