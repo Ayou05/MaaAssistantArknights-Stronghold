@@ -980,6 +980,116 @@ std::optional<int> StrongholdProtocolTaskPlugin::read_shop_level(const cv::Mat& 
         utils::chars_to_number<int, true>(rows->front().text, value) && value >= 1 && value <= 6) {
         return value;
     }
+    // The card prints LEVEL as a stylized Roman numeral. The generic OCR often
+    // misses it, so read the shape only when all strokes are unambiguous. The
+    // two V strokes converge; I strokes stay vertical. An unreadable card must
+    // remain unknown, because a wrong level changes upgrade and shop decisions.
+    constexpr int HalfWidth = 25;
+    const int left = button_x - HalfWidth;
+    const int top = task->roi.y;
+    if (image.type() != CV_8UC3 || left < 0 || left + 2 * HalfWidth >= image.cols ||
+        top < 0 || top + 11 >= image.rows) {
+        return std::nullopt;
+    }
+    const auto strokes = [&](int y) {
+        std::vector<std::pair<int, int>> found;
+        int start = -1;
+        for (int x = 0; x <= 2 * HalfWidth + 1; ++x) {
+            bool dark = false;
+            if (x <= 2 * HalfWidth) {
+                int count = 0;
+                for (int dy = 0; dy < 3; ++dy) {
+                    const auto pixel = image.at<cv::Vec3b>(top + y + dy, left + x);
+                    count += (static_cast<int>(pixel[0]) + pixel[1] + pixel[2]) < 240;
+                }
+                dark = count >= 2;
+            }
+            if (dark && start < 0) start = x;
+            if (!dark && start >= 0) {
+                if (x - start >= 3) found.emplace_back(start, x - 1);
+                start = -1;
+            }
+        }
+        return found;
+    };
+    const auto dark_level = [&]() -> std::optional<int> {
+        const auto upper = strokes(0);
+        const auto lower = strokes(8);
+        if (upper.empty() || upper.size() > 3 || upper.size() != lower.size()) return std::nullopt;
+        std::vector<int> shifts;
+        for (size_t i = 0; i < upper.size(); ++i) {
+            if (upper[i].second - upper[i].first > 9 || lower[i].second - lower[i].first > 9) {
+                return std::nullopt;
+            }
+            shifts.push_back((lower[i].first + lower[i].second) - (upper[i].first + upper[i].second));
+        }
+        const auto straight = [](int shift) { return std::abs(shift) <= 2; };
+        const auto slopes_right = [](int shift) { return shift >= 4 && shift <= 8; };
+        const auto slopes_left = [](int shift) { return shift <= -4 && shift >= -8; };
+        if (shifts.size() == 1 && straight(shifts[0])) return 1;
+        if (shifts.size() == 2) {
+            if (straight(shifts[0]) && straight(shifts[1])) return 2;
+            if (slopes_right(shifts[0]) && slopes_left(shifts[1])) return 5;
+        }
+        if (shifts.size() == 3) {
+            if (std::ranges::all_of(shifts, straight)) return 3;
+            if (straight(shifts[0]) && slopes_right(shifts[1]) && slopes_left(shifts[2])) return 4;
+            if (slopes_right(shifts[0]) && slopes_left(shifts[1]) && straight(shifts[2])) return 6;
+        }
+        return std::nullopt;
+    }();
+    if (dark_level) return dark_level;
+
+    // The other game theme draws pale slanted numerals on a dark card, lower
+    // than the black numerals above. Read its three upper strokes separately.
+    constexpr int PaleHalfWidth = 30;
+    if (button_x - PaleHalfWidth < 0 || button_x + PaleHalfWidth >= image.cols || top + 23 >= image.rows) {
+        return std::nullopt;
+    }
+    const auto pale_strokes = [&](int y) {
+        std::vector<std::pair<int, int>> found;
+        int start = -1;
+        for (int x = 0; x <= 2 * PaleHalfWidth + 1; ++x) {
+            bool pale = false;
+            if (x <= 2 * PaleHalfWidth) {
+                int count = 0;
+                for (int dy = 0; dy < 3; ++dy) {
+                    const auto pixel = image.at<cv::Vec3b>(top + y + dy, button_x - PaleHalfWidth + x);
+                    count += (static_cast<int>(pixel[0]) + pixel[1] + pixel[2]) > 390;
+                }
+                pale = count >= 2;
+            }
+            if (pale && start < 0) start = x;
+            if (!pale && start >= 0) {
+                if (x - start >= 3) found.emplace_back(start, x - 1);
+                start = -1;
+            }
+        }
+        return found;
+    };
+    const auto upper = pale_strokes(8);
+    const auto lower = pale_strokes(20);
+    if (upper.empty() || upper.size() > 3 || upper.size() != lower.size()) return std::nullopt;
+    std::vector<int> shifts;
+    for (size_t i = 0; i < upper.size(); ++i) {
+        if (upper[i].second - upper[i].first > 19 || lower[i].second - lower[i].first > 19) {
+            return std::nullopt;
+        }
+        shifts.push_back((lower[i].first + lower[i].second) - (upper[i].first + upper[i].second));
+    }
+    const auto slants_left = [](int shift) { return shift <= -3 && shift >= -7; };
+    const auto slopes_right = [](int shift) { return shift >= 4 && shift <= 10; };
+    const auto slopes_left = [](int shift) { return shift <= -10 && shift >= -18; };
+    if (shifts.size() == 1 && slants_left(shifts[0])) return 1;
+    if (shifts.size() == 2) {
+        if (slants_left(shifts[0]) && slants_left(shifts[1])) return 2;
+        if (slopes_right(shifts[0]) && slopes_left(shifts[1])) return 5;
+    }
+    if (shifts.size() == 3) {
+        if (std::ranges::all_of(shifts, slants_left)) return 3;
+        if (slants_left(shifts[0]) && slopes_right(shifts[1]) && slopes_left(shifts[2])) return 4;
+        if (slopes_right(shifts[0]) && slopes_left(shifts[1]) && slants_left(shifts[2])) return 6;
+    }
     return std::nullopt;
 }
 
