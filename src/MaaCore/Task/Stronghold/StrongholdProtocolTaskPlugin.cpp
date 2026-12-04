@@ -1177,18 +1177,12 @@ json::value StrongholdProtocolTaskPlugin::make_shop_observation(
     details["stage"] = stage;
     details["round"] = round;
     details["roundSource"] = round_inferred ? "ledger" : "frame";
-    // The equipment card is slot zero; operator slots grow at levels 3 and 5.
-    // A detected x alone is not proof of a card, so keep the whole shelf
-    // unavailable unless each expected card has its own name and cost.
-    const std::optional<int> level = shop.maxed ? std::optional<int> { 6 }
-        : shop.upgrade_x ? read_shop_level(image, *shop.upgrade_x) : std::nullopt;
-    const size_t expected_cards = !level ? 0 : *level <= 2 ? 4 : *level <= 4 ? 5 : *level <= 6 ? 6 : 0;
-    bool full_geometry = expected_cards != 0 && cards.size() == expected_cards;
+    bool six_slots = cards.size() == 6;
     for (size_t slot = 1; slot < cards.size(); ++slot) {
         const int gap = cards[slot].x - cards[slot - 1].x;
-        full_geometry &= gap >= 145 && gap <= 180;
+        six_slots &= gap >= 145 && gap <= 180;
     }
-    const bool complete_shelf = !used_previous && full_geometry &&
+    const bool complete_shelf = shop.maxed && !used_previous && six_slots &&
         !cards.front().empty && !cards.front().equipment_name.empty() && cards.front().cost >= 0 &&
         std::ranges::all_of(cards.begin() + 1, cards.end(), [](const ShopCard& card) {
             return !card.empty && card.is_oper && !card.name.empty() && card.cost >= 0;
@@ -1200,8 +1194,10 @@ json::value StrongholdProtocolTaskPlugin::make_shop_observation(
     if (money_readable) details["money"] = *money;
     if (shop.upgrade_cost) details["upgradeCost"] = *shop.upgrade_cost;
     details["maxed"] = shop.maxed;
-    if (level) details["level"] = *level;
-    if (expected_cards) details["expectedCards"] = static_cast<int>(expected_cards);
+    if (shop.maxed) details["level"] = 6;
+    else if (shop.upgrade_x) {
+        if (const auto level = read_shop_level(image, *shop.upgrade_x)) details["level"] = *level;
+    }
     if (!m_current_strategy.empty()) details["strategy"] = m_current_strategy;
 
     // BoardState is the plugin's confirmed tracker, not a fresh OCR of every
