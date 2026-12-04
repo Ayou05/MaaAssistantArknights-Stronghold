@@ -170,12 +170,13 @@ private:
     json::value make_shop_observation(const cv::Mat& image, const ShopInfo& shop, const BoardState& board,
                                       int round, bool round_inferred, const std::vector<ShopCard>& cards,
                                       const char* stage, std::optional<int> money,
-                                      const char* money_source, bool used_previous = false, int request_id = 0);
+                                      const char* money_source, bool used_previous = false, int request_id = 0,
+                                      bool confirmed_opening_vacancy = false);
     void publish_shop_observation(const cv::Mat& image, const ShopInfo& shop, const BoardState& board,
                                   int round, bool round_inferred,
                                   const std::vector<ShopCard>& cards, const char* stage,
                                   std::optional<int> money, const char* money_source, bool used_previous = false,
-                                  int request_id = 0);
+                                  int request_id = 0, bool confirmed_opening_vacancy = false);
     std::optional<json::value> wait_external_shop_decision(int request_id) const;
     static bool is_reward_shop(const std::vector<ShopCard>& cards);
     static void record_promotion(BoardState& board, const ShopCard& card, std::optional<int> slots_freed);
