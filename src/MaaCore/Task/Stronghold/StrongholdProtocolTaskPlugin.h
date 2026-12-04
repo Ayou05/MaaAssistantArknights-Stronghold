@@ -158,11 +158,17 @@ private:
         const cv::Mat& image,
         const std::string& task_name,
         const std::optional<Rect>& roi = std::nullopt) const;
+    std::optional<int> read_shop_level(const cv::Mat& image, int button_x) const;
     // 资金读取：失败时换新截图重试并用加宽识别框兜底，仍失败返回 nullopt
     std::optional<int> read_gold(const cv::Mat& image);
     ShopInfo read_shop(const cv::Mat& image, BoardState& board);
     std::vector<ShopCard> read_shop_cards(const cv::Mat& image, const std::vector<ShopCard>& previous = {}) const;
-    void publish_shop_observation(const ShopInfo& shop, int round, bool round_inferred,
+    json::value make_shop_observation(const cv::Mat& image, const ShopInfo& shop, const BoardState& board,
+                                      int round, bool round_inferred, const std::vector<ShopCard>& cards,
+                                      const char* stage, std::optional<int> money,
+                                      const char* money_source, bool used_previous = false);
+    void publish_shop_observation(const cv::Mat& image, const ShopInfo& shop, const BoardState& board,
+                                  int round, bool round_inferred,
                                   const std::vector<ShopCard>& cards, const char* stage,
                                   std::optional<int> money, const char* money_source, bool used_previous = false);
     static bool is_reward_shop(const std::vector<ShopCard>& cards);

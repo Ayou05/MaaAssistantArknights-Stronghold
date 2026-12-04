@@ -503,7 +503,8 @@ def _run_cli(ev, args):
             print(
                 f"{pathlib.Path(entry['image']).name}: upgrade_x={entry['upgradeX']} "
                 f"cards={len(entry['cards'])} opening_pick_at_gold4={entry['openingPickAtGold4']!r} "
-                f"pick_x={entry['openingPickAtGold4X']}"
+                f"pick_x={entry['openingPickAtGold4X']} "
+                f"level={entry['observation'].get('level', 'unknown')}"
             )
             for card in entry["cards"]:
                 print(

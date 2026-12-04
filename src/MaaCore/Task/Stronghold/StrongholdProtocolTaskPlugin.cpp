@@ -965,6 +965,24 @@ std::optional<int> StrongholdProtocolTaskPlugin::read_gold(const cv::Mat& image)
     return std::nullopt;
 }
 
+std::optional<int> StrongholdProtocolTaskPlugin::read_shop_level(const cv::Mat& image, int button_x) const
+{
+    const auto task = Task.get<OcrTaskInfo>("StrongholdProtocol@ShopLevelOcr");
+    if (!task || task->roi.empty()) return std::nullopt;
+    auto roi = task->roi;
+    roi.x += button_x;
+    OCRer ocr(image);
+    ocr.set_task_info(task);
+    ocr.set_roi(roi);
+    const auto rows = ocr.analyze();
+    int value = 0;
+    if (rows && rows->front().score >= 0.75 &&
+        utils::chars_to_number<int, true>(rows->front().text, value) && value >= 1 && value <= 6) {
+        return value;
+    }
+    return std::nullopt;
+}
+
 StrongholdProtocolTaskPlugin::ShopInfo StrongholdProtocolTaskPlugin::read_shop(const cv::Mat& image, BoardState& board)
 {
     ShopInfo info;
@@ -1009,8 +1027,9 @@ StrongholdProtocolTaskPlugin::ShopInfo StrongholdProtocolTaskPlugin::read_shop(c
     return info;
 }
 
-void StrongholdProtocolTaskPlugin::publish_shop_observation(
-    const ShopInfo& shop, int round, bool round_inferred,
+json::value StrongholdProtocolTaskPlugin::make_shop_observation(
+    const cv::Mat& image, const ShopInfo& shop, const BoardState& board,
+    int round, bool round_inferred,
     const std::vector<ShopCard>& cards, const char* stage,
     std::optional<int> money, const char* money_source, bool used_previous)
 {
@@ -1018,7 +1037,7 @@ void StrongholdProtocolTaskPlugin::publish_shop_observation(
     // The card reader returns only detected x positions, and a missing detection is unknown.
     auto info = basic_info_with_what("StrongholdShopObservation");
     auto& details = info["details"];
-    details["schemaVersion"] = 1;
+    details["schemaVersion"] = 2;
     details["stage"] = stage;
     details["round"] = round;
     details["roundSource"] = round_inferred ? "ledger" : "frame";
@@ -1039,6 +1058,51 @@ void StrongholdProtocolTaskPlugin::publish_shop_observation(
     if (money_readable) details["money"] = *money;
     if (shop.upgrade_cost) details["upgradeCost"] = *shop.upgrade_cost;
     details["maxed"] = shop.maxed;
+    if (shop.maxed) details["level"] = 6;
+    else if (shop.upgrade_x) {
+        if (const auto level = read_shop_level(image, *shop.upgrade_x)) details["level"] = *level;
+    }
+    if (!m_current_strategy.empty()) details["strategy"] = m_current_strategy;
+
+    // BoardState is the plugin's confirmed tracker, not a fresh OCR of every
+    // unit in this shop frame. Preserve unknowns so a later advisor can refuse
+    // a purchase instead of treating an incomplete roster as empty.
+    json::object board_info { { "source", "maaTracker" },
+                              { "identitiesComplete", (round == 1 || board.opening_finished) &&
+                                    !board.unknown_displaced && board.displaced.empty() &&
+                                    board.unconfirmed_tiles.empty() && board.promotion_tiles.empty() &&
+                                    board.unread_level_tiles.empty() &&
+                                    std::ranges::all_of(board.bench_roster, [](const BenchSlot& slot) {
+                                        return slot.name && slot.rank;
+                                    }) },
+                              { "openingFinished", board.opening_finished },
+                              { "roundDone", board.round_done },
+                              { "pendingDeploy", board.pending_deploy } };
+    json::array field;
+    for (const auto& [tile, occupant] : board.occ) {
+        field.emplace_back(json::object { { "tile", tile }, { "operator", occupant.first },
+                                          { "tier", occupant.second }, { "elite", board.elite_tiles.contains(tile) } });
+    }
+    board_info["field"] = std::move(field);
+    json::array bench;
+    for (const auto& slot : board.bench_roster) {
+        json::object item { { "x", slot.point.x }, { "y", slot.point.y } };
+        if (slot.name) item["operator"] = *slot.name;
+        if (slot.rank) {
+            item["tier"] = slot.rank->tier;
+            item["elite"] = slot.rank->elite;
+        }
+        bench.emplace_back(std::move(item));
+    }
+    board_info["bench"] = std::move(bench);
+    std::map<std::string, PurchaseCount> sorted_purchases(board.purchases.begin(), board.purchases.end());
+    json::array purchases;
+    for (const auto& [name, count] : sorted_purchases) {
+        purchases.emplace_back(json::object { { "operator", name }, { "total", count.total },
+                                              { "unmerged", count.unmerged }, { "promotions", count.promotions } });
+    }
+    board_info["purchases"] = std::move(purchases);
+    details["board"] = std::move(board_info);
 
     json::array observed;
     for (size_t slot = 0; slot < cards.size(); ++slot) {
@@ -1054,7 +1118,16 @@ void StrongholdProtocolTaskPlugin::publish_shop_observation(
         observed.emplace_back(std::move(item));
     }
     details["observedCards"] = std::move(observed);
-    callback(AsstMsg::SubTaskExtraInfo, info);
+    return info;
+}
+
+void StrongholdProtocolTaskPlugin::publish_shop_observation(
+    const cv::Mat& image, const ShopInfo& shop, const BoardState& board,
+    int round, bool round_inferred, const std::vector<ShopCard>& cards,
+    const char* stage, std::optional<int> money, const char* money_source, bool used_previous)
+{
+    callback(AsstMsg::SubTaskExtraInfo, make_shop_observation(
+        image, shop, board, round, round_inferred, cards, stage, money, money_source, used_previous));
 }
 
 static std::vector<Rect> locate_tier_badges(const cv::Mat& image, const Rect& scan, int width, int height)
@@ -1338,6 +1411,7 @@ json::object StrongholdProtocolTaskPlugin::debug_shop_cards(const cv::Mat& image
     // read_shop() also reads money and may request a fresh device frame on a
     // miss. Reproduce only its button-location step so this path stays offline.
     m_upgrade_x.reset();
+    ShopInfo shop;
     OCRer bottom(image);
     bottom.set_task_info("StrongholdProtocol@ShopBottomOcr");
     if (auto results = bottom.analyze(); results && !results->empty()) {
@@ -1345,12 +1419,16 @@ json::object StrongholdProtocolTaskPlugin::debug_shop_cards(const cv::Mat& image
         for (const auto& row : *results) {
             if (row.text == "maxed") {
                 m_upgrade_x = row.rect.x + row.rect.width / 2;
+                shop.maxed = true;
                 break;
             }
         }
     }
+    shop.upgrade_x = m_upgrade_x;
     const auto cards = read_shop_cards(image);
     const auto opening = opening_pick(cards, 4, 2, BoardState {});
+    auto observation = make_shop_observation(image, shop, BoardState {}, 0, true,
+                                             cards, "debug", std::nullopt, "unknown");
     json::array serialized;
     for (const auto& card : cards) {
         serialized.emplace_back(json::object { { "x", card.x },
@@ -1365,6 +1443,7 @@ json::object StrongholdProtocolTaskPlugin::debug_shop_cards(const cv::Mat& image
     return json::object { { "upgradeX", m_upgrade_x.value_or(-1) },
                           { "openingPickAtGold4", opening ? opening->name : "" },
                           { "openingPickAtGold4X", opening ? opening->x : -1 },
+                          { "observation", observation["details"] },
                           { "cards", std::move(serialized) } };
 }
 
@@ -2089,7 +2168,7 @@ bool StrongholdProtocolTaskPlugin::prep_phase(BoardState& board)
         while (opening.size() < 2 && !need_exit()) {
             const int remaining = 2 - static_cast<int>(opening.size());
             auto cards = read_shop_cards(image, previous);
-            publish_shop_observation(shop, round, round_inferred, cards, "opening",
+            publish_shop_observation(image, shop, board, round, round_inferred, cards, "opening",
                                      budget >= 0 ? std::optional(budget) : std::nullopt,
                                      previous.empty() ? "shopReaderMayRetry" : "postActionReadMayRetry", !previous.empty());
             const bool reward_shop = is_reward_shop(cards);
@@ -2175,23 +2254,7 @@ bool StrongholdProtocolTaskPlugin::prep_phase(BoardState& board)
             return std::nullopt;
         };
         const auto level = [&](const TextRect& button) {
-            const auto task = Task.get<OcrTaskInfo>("StrongholdProtocol@ShopLevelOcr");
-            if (!task || task->roi.empty()) {
-                return 0;
-            }
-            auto roi = task->roi;
-            roi.x += button.rect.x + button.rect.width / 2;
-            OCRer ocr(image);
-            ocr.set_task_info(task);
-            ocr.set_roi(roi);
-            const auto rows = ocr.analyze();
-            if (rows && rows->front().score >= 0.75) {
-                int value = 0;
-                if (utils::chars_to_number<int, true>(rows->front().text, value)) {
-                    return value;
-                }
-            }
-            return 0;
+            return read_shop_level(image, button.rect.x + button.rect.width / 2).value_or(0);
         };
         bool upgrade_pending = false;
         auto button = settled_button(false);
@@ -2241,7 +2304,7 @@ bool StrongholdProtocolTaskPlugin::prep_phase(BoardState& board)
         if (!shop.maxed && !upgrade_pending && shop.gold != 0) {
             // 剩余资金买干员（资金不跨回合，不买装备）
             const auto cards = read_shop_cards(image);
-            publish_shop_observation(shop, round, round_inferred, cards, "afterUpgrade", shop.gold,
+            publish_shop_observation(image, shop, board, round, round_inferred, cards, "afterUpgrade", shop.gold,
                                      "shopReaderMayRetry");
             for (const auto& card : cards) {
                 image = ctrler()->get_image();
@@ -2278,7 +2341,7 @@ bool StrongholdProtocolTaskPlugin::prep_phase(BoardState& board)
             image = ctrler()->get_image();
             const auto gold = read_gold(image);
             auto cards = read_shop_cards(image);
-            publish_shop_observation(shop, round, round_inferred, cards, "maxed", gold,
+            publish_shop_observation(image, shop, board, round, round_inferred, cards, "maxed", gold,
                                      "shopReaderMayRetry");
             std::string signature;
             for (const auto& card : cards) {
