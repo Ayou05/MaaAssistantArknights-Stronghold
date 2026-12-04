@@ -1,12 +1,12 @@
 # -*- coding: utf-8 -*-
-"""通过 MaaCore.dll 对本地图片跑与线上一致的识别与匹配，用于离线验证 pipeline 任务。
+"""通过 Debug MaaCore 对本地图片跑与线上一致的识别与匹配，用于离线验证 pipeline 任务。
 
 典型场景：拿手动截图或用户日志压缩包里的截图，验证某个任务在 core 眼里是否命中、
 得分多少、OCR 认出了什么文本 —— 识别走的是 core 本体（模板、前处理、ocrReplace、
 各服 OCR 模型均与运行时一致），避免用外部脚本近似复现导致结论偏差。
 
-仅 Debug 构建的 MaaCore.dll 可用（Debug 任务只在 ASST_DEBUG 下注册），
-且仅限 Windows（ctypes.WinDLL 加载 MaaCore.dll）。
+仅 Debug 构建的 MaaCore 可用（Debug 任务只在 ASST_DEBUG 下注册）。
+支持 Windows 的 MaaCore.dll 与 macOS 的 libMaaCore.dylib。
 连着模拟器在线验证任务流请用 Custom 任务，本模块只做离线图片评估。
 
 用法一（作为模块，供脚本组合调用）::
@@ -26,6 +26,9 @@
     python tools/maa_core_eval.py --mode report --tasks "A,B" 1.png 2.png
     python tools/maa_core_eval.py --mode ocr --roi 100,200,300,50 1.png
     python tools/maa_core_eval.py --mode replay --tasks "A" 1.png 2.png 3.png
+
+macOS 仓库里没有模型时，指定完整的 MAA 资源包根目录（其下有 resource/onnx 和 PaddleOCR）：
+    python tools/maa_core_eval.py --resource /path/to/MAA --mode ocr --roi 120,510,1013,35 1.png
 """
 
 import argparse
@@ -33,6 +36,8 @@ import ctypes
 import json
 import os
 import pathlib
+import platform
+import shutil
 import sys
 import tempfile
 import threading
@@ -45,7 +50,7 @@ MSG_ALL_TASKS_COMPLETED = 3
 class CoreEval:
     """MaaCore 离线图片评估的 python 封装。
 
-    :param dll_dir:   MaaCore.dll 所在目录（须为 Debug 构建），默认 build/bin/Debug
+    :param dll_dir:   Debug MaaCore 所在目录，默认 build/bin/Debug
     :param resource:  资源根目录（AsstLoadResource 语义：其下应有 resource/ 子目录），默认仓库根
     :param global_client: 国际服名（YoStarJP / YoStarEN / YoStarKR / txwy），
                           加载主资源后再叠加对应分服资源与 OCR 模型
@@ -71,8 +76,26 @@ class CoreEval:
         self._user_dir.mkdir(parents=True, exist_ok=True)
 
         dll_dir = pathlib.Path(dll_dir)
-        os.environ["PATH"] = str(dll_dir) + os.pathsep + os.environ.get("PATH", "")
-        self._lib = ctypes.WinDLL(str(dll_dir / "MaaCore.dll"))
+        self._mac_runtime = None
+        if sys.platform == "darwin":
+            arch = {"arm64": "arm64", "x86_64": "x64"}.get(platform.machine())
+            if not arch:
+                raise RuntimeError(f"unsupported macOS architecture: {platform.machine()}")
+            dependencies = REPO_ROOT / "src" / "MaaUtils" / "MaaDeps" / "runtime" / f"maa-{arch}-osx"
+            if not dependencies.is_dir():
+                raise RuntimeError(f"macOS MaaCore dependencies missing: {dependencies}")
+            self._mac_runtime = tempfile.TemporaryDirectory(prefix="maa-eval-core-")
+            staged = pathlib.Path(self._mac_runtime.name)
+            for name in ("libMaaCore.dylib", "libMaaUtils.dylib"):
+                shutil.copy2(dll_dir / name, staged / name)
+            for source in dependencies.glob("*.dylib"):
+                (staged / source.name).symlink_to(source)
+            self._lib = ctypes.CDLL(str(staged / "libMaaCore.dylib"))
+        elif sys.platform == "win32":
+            os.environ["PATH"] = str(dll_dir) + os.pathsep + os.environ.get("PATH", "")
+            self._lib = ctypes.WinDLL(str(dll_dir / "MaaCore.dll"))
+        else:
+            raise RuntimeError(f"unsupported platform: {sys.platform}")
         self._declare_functions()
 
         def on_callback(msg, details, arg):
@@ -344,6 +367,9 @@ class CoreEval:
         if getattr(self, "_handle", None):
             self._lib.AsstDestroy(self._handle)
             self._handle = None
+        if getattr(self, "_mac_runtime", None):
+            self._mac_runtime.cleanup()
+            self._mac_runtime = None
 
     def __del__(self):
         try:

@@ -1200,21 +1200,29 @@ std::vector<StrongholdProtocolTaskPlugin::ShopCard>
     const auto shelf = task_roi("StrongholdProtocol@ShopCardsOcr");
     const Rect strip { shelf.x, tier_frame.y, shelf.width, tier_frame.height };
     std::vector<int> card_xs;
-    for (const auto& frame : locate_tier_badges(image, strip, tier_frame.width, tier_frame.height)) {
-        card_xs.emplace_back(frame.x - tier_frame.x);
+    const auto tier_badges = locate_tier_badges(image, strip, tier_frame.width, tier_frame.height);
+    for (const auto& frame : tier_badges) {
+        const int x = frame.x - tier_frame.x;
+        card_xs.emplace_back(x);
+        LogTrace << "shop anchor tier" << x;
     }
-    for (int x : locate_shop_cost_badges(image)) {
+    const auto cost_badges = locate_shop_cost_badges(image);
+    for (int x : cost_badges) {
         if (std::ranges::none_of(card_xs, [&](int current) { return std::abs(current - x) <= merge_distance; })) {
             card_xs.emplace_back(x);
+            LogTrace << "shop anchor costBadge" << x;
         }
     }
     // 费用徽章在卡槽中央，可补全等阶方牌被遮住的卡位。
+    int ocr_cost_candidates = 0;
     for (const auto& row : results) {
         const int x = center(row.rect);
         const int y = center_y(row.rect);
-        if (y >= cost_lo && y <= cost_hi &&
+        if (y >= cost_lo && y <= cost_hi && parse_cost(row.text) &&
             std::ranges::none_of(card_xs, [&](int current) { return std::abs(current - x) <= merge_distance; })) {
             card_xs.emplace_back(x);
+            ++ocr_cost_candidates;
+            LogTrace << "shop anchor costOCR" << x << row.text << y;
         }
     }
     const int empty_lo = empty_roi.y, empty_hi = empty_roi.y + empty_roi.height;
@@ -1245,10 +1253,14 @@ std::vector<StrongholdProtocolTaskPlugin::ShopCard>
         }
     }
     std::ranges::sort(card_xs);
+    const auto anchors_before_upgrade = card_xs.size();
     if (m_upgrade_x) {
         const int span = task_roi("StrongholdProtocol@Roi@ShopUpgradeButtonSpan").width;
         std::erase_if(card_xs, [&](int x) { return x <= *m_upgrade_x + span; });
     }
+    LogTrace << "shop anchor sources tier" << tier_badges.size() << "costBadge" << cost_badges.size()
+             << "costOCR" << ocr_cost_candidates << "beforeUpgradeFilter" << anchors_before_upgrade
+             << "afterUpgradeFilter" << card_xs.size() << "upgradeX" << m_upgrade_x.value_or(-1);
     for (int x : card_xs) {
         ShopCard card;
         card.x = x;
