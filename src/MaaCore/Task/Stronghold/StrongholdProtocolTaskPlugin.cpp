@@ -2221,6 +2221,13 @@ bool StrongholdProtocolTaskPlugin::prep_phase(BoardState& board)
     if (m_bench_shop_unconfirmed) {
         return false;
     }
+    // A failed opening read must not spend the whole first round with an empty field.
+    // Stop at the shop so the player can place operators before starting combat.
+    if (!need_exit() && round == 1 && board.occ.empty() && slots_left(ctrler()->get_image()) == MaxDeploymentSlots) {
+        LogError << "first-round shop produced no deployed operators; keep preparation open";
+        save_img(utils::path("debug") / utils::path("stronghold"), false);
+        return false;
+    }
     board.round_done = round;
     // 等 ｢资金不足｣ 等提示消散，避免挡住准备按钮（≤1.5s）
     for (int i = 0; i < 8 && !need_exit(); ++i) {
