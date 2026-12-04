@@ -314,7 +314,9 @@ static std::optional<int> read_strategy_passed(const cv::Mat& panel)
     count.set_task_info("StrongholdProtocol@StrategyPassed");
     const auto rows = count.analyze();
     if (!rows) {
-        return 0;
+        // An empty OCR result does not prove that this strategy has never
+        // cleared. Skip this card and keep the grid unverified for this run.
+        return std::nullopt;
     }
 
     // 标记和数字可能分框，文字顺序随客户端而异。区域中只能有一个标记和一个次数。
