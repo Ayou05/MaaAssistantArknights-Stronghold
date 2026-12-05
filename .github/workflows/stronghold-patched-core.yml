@@ -1,0 +1,45 @@
+name: Stronghold patched MaaCore
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - name: Fetch MAA build dependencies
+        shell: bash
+        run: |
+          bash ./.github/scripts/sync-optional-submodules.sh --init --depth 1 src/MaaUtils 3rdparty/EmulatorExtras
+          python tools/maadeps-download.py x64-windows
+      - name: Build patched MaaCore
+        shell: pwsh
+        run: |
+          cmake -B build --preset windows-x64
+          cmake --build --preset windows-x64-Release --target MaaCore --parallel $env:NUMBER_OF_PROCESSORS
+      - name: Stage native core and source receipt
+        shell: pwsh
+        run: |
+          $core = Get-ChildItem build -Filter MaaCore.dll -Recurse |
+            Where-Object { $_.FullName -match 'Release' } | Select-Object -First 1
+          if (-not $core) { throw 'Patched MaaCore.dll not built' }
+          New-Item artifact -ItemType Directory -Force | Out-Null
+          Copy-Item $core.FullName artifact/MaaCore.dll
+          Copy-Item resource/tasks/StrongholdProtocol/StrongholdProtocol.json artifact/StrongholdProtocol.json
+          Copy-Item resource/stronghold_protocol/regulation/purchase.json artifact/purchase.json
+          Copy-Item resource/stronghold_protocol/regulation/tier_badges.json artifact/tier_badges.json
+          Copy-Item LICENSE artifact/LICENSE-MAA-AGPL-3.0.txt
+          $sha = (Get-FileHash artifact/MaaCore.dll -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content artifact/SOURCE-AND-SHA256.txt "source=$env:GITHUB_SHA`nMaaCore.dll.sha256=$sha" -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stronghold-patched-maacore-win-x64
+          path: artifact/
+          retention-days: 7
