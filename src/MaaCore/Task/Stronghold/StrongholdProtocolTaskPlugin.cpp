@@ -91,6 +91,7 @@ bool StrongholdProtocolTaskPlugin::_run()
 
     BoardState board;
     m_opening_frame_attempt = -1;
+    m_mode_observed_attempt = -1;
     m_bench_shop_unconfirmed = false;
     m_last_tile.reset();
     // 选定策略、推进到新回合或结算时刷新进度，战斗和过场保留原来的计时。
@@ -116,6 +117,17 @@ bool StrongholdProtocolTaskPlugin::_run()
             continue;
         }
         Scene scene = detect_scene(image);
+        // Battle 只会在 SimulationHud 的“极速模拟”OCR 命中后返回。
+        // 向外报告实读证据，避免把请求进入的模式当成已核对的结果。
+        const int attempt = m_attempted + 1;
+        if (scene == Scene::Battle && m_mode_observed_attempt != attempt) {
+            auto info = basic_info_with_what("StrongholdModeObserved");
+            info["details"]["attempt"] = attempt;
+            info["details"]["modeId"] = "mode_single_funny";
+            info["details"]["source"] = "SimulationHud";
+            callback(AsstMsg::SubTaskExtraInfo, info);
+            m_mode_observed_attempt = attempt;
+        }
         if (scene != Scene::Unknown) {
             last_in_garrison = std::chrono::steady_clock::now();
         }
