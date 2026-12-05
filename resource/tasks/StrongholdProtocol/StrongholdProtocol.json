@@ -563,7 +563,7 @@
         "algorithm": "OcrDetect",
         "text": [],
         "action": "DoNothing",
-        "roi": [-71, 529, 26, 26],
+        "roi": [-107, 526, 42, 34],
         "specialParams": [12, 60, 8, 110, 30]
     },
     "StrongholdProtocol@Roi@ShopCostReread": {
