@@ -61,7 +61,7 @@ static bool matches_glyph(
     return true;
 }
 
-int match_tier_badge(const cv::Mat& image, const Rect& badge)
+static int match_badge(const cv::Mat& image, const Rect& badge, bool ursus, double lower_stroke_row)
 {
     if (image.empty() || image.type() != CV_8UC3 || badge.width <= 0 || badge.height <= 0 || badge.x < 0 ||
         badge.y < 0 || badge.x > image.cols - badge.width || badge.y > image.rows - badge.height) {
@@ -91,7 +91,8 @@ int match_tier_badge(const cv::Mat& image, const Rect& badge)
     }
     const cv::Rect bounds = cv::boundingRect(ink);
     if (bounds.height < badge.height * cfg.glyph_height[0] || bounds.height > badge.height * cfg.glyph_height[1] ||
-        std::abs(bounds.x + bounds.width * 0.5 - center.width * 0.5) > badge.width * cfg.max_center_offset ||
+        std::abs(bounds.x + bounds.width * 0.5 - center.width * 0.5) >
+            badge.width * (ursus ? 0.16 : cfg.max_center_offset) ||
         std::abs(bounds.y + bounds.height * 0.5 - center.height * 0.5) > badge.height * cfg.max_center_offset) {
         return 0;
     }
@@ -99,7 +100,18 @@ int match_tier_badge(const cv::Mat& image, const Rect& badge)
         return stroke_runs(ink, bounds.y + cvRound(fraction * (bounds.height - 1)));
     };
     const auto upper = strokes(cfg.stroke_rows[0]);
-    const auto lower = strokes(cfg.stroke_rows[1]);
+    const auto lower = strokes(lower_stroke_row);
+
+    if (ursus) {
+        cv::Mat neutral;
+        cv::inRange(hsv, cv::Scalar(0, 0, 100), cv::Scalar(179, 70, 255), neutral);
+        cv::bitwise_and(neutral, ink, neutral);
+        if (cv::countNonZero(neutral) < pixels * cfg.min_color_fraction) return 0;
+        for (int tier = 1; tier <= 3; ++tier) {
+            if (matches_glyph(StrongholdTierGlyphs[tier - 1], upper, lower, badge.width, cfg)) return tier;
+        }
+        return 0;
+    }
 
     int match = 0;
     bool color_seen = false;
@@ -122,5 +134,20 @@ int match_tier_badge(const cv::Mat& image, const Rect& badge)
         }
     }
     return match;
+}
+
+int match_tier_badge(const cv::Mat& image, const Rect& badge)
+{
+    return match_badge(image, badge, false, StrongholdProtocol.get_tier_badges().stroke_rows[1]);
+}
+
+int match_terminal_tier_badge(const cv::Mat& image, const Rect& badge)
+{
+    return match_badge(image, badge, false, 0.8);
+}
+
+int match_ursus_tier_badge(const cv::Mat& image, const Rect& badge)
+{
+    return match_badge(image, badge, true, StrongholdProtocol.get_tier_badges().stroke_rows[1]);
 }
 }

@@ -566,6 +566,20 @@
         "roi": [-107, 526, 42, 34],
         "specialParams": [12, 60, 8, 110, 30]
     },
+    "StrongholdProtocol@Roi@ShopTierFrameTerminal": {
+        "doc": "终端主题商店卡牌的等阶八角框，相对费用牌中心。",
+        "algorithm": "OcrDetect",
+        "text": [],
+        "action": "DoNothing",
+        "roi": [-71, 529, 26, 26]
+    },
+    "StrongholdProtocol@Roi@ShopTierFrameUrsus": {
+        "doc": "乌萨斯主题商店卡牌斜切条幅内的罗马数字，相对费用牌中心。",
+        "algorithm": "OcrDetect",
+        "text": [],
+        "action": "DoNothing",
+        "roi": [-110, 519, 45, 26]
+    },
     "StrongholdProtocol@Roi@ShopCostReread": {
         "doc": "漏读卡牌费用时单独识别费用徽章。横坐标相对卡牌中心，纵坐标和区域大小固定。",
         "algorithm": "OcrDetect",

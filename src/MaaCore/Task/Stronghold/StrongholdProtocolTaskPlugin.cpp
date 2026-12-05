@@ -1448,6 +1448,8 @@ std::vector<StrongholdProtocolTaskPlugin::ShopCard>
         return {};
     }
     const auto& tier_frame = frame_task->roi;
+    const auto terminal_frame = task_roi("StrongholdProtocol@Roi@ShopTierFrameTerminal");
+    const auto ursus_frame = task_roi("StrongholdProtocol@Roi@ShopTierFrameUrsus");
     const int merge_distance = frame_task->special_params[0];
     const int text_distance = frame_task->special_params[1];
     const int name_distance = frame_task->special_params[2];
@@ -1595,6 +1597,12 @@ std::vector<StrongholdProtocolTaskPlugin::ShopCard>
         }
         if (!card.empty) {
             card.tier = stronghold::match_tier_badge(image, card_rect(tier_frame, x));
+            if (card.tier == 0 && !terminal_frame.empty()) {
+                card.tier = stronghold::match_terminal_tier_badge(image, card_rect(terminal_frame, x));
+            }
+            if (card.tier == 0 && !ursus_frame.empty()) {
+                card.tier = stronghold::match_ursus_tier_badge(image, card_rect(ursus_frame, x));
+            }
         }
         card.is_oper = card.is_oper && !card.empty;
         cards.emplace_back(card);
