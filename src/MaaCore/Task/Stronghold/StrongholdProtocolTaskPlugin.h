@@ -131,6 +131,7 @@ private:
     };
 
     static Scene detect_scene(const cv::Mat& image);
+    void observe_quick_mode(const cv::Mat& image, int attempt, bool scene_confirms_hud = false);
     // 模板命中后直接点击其矩形；不借 ProcessTask，避免任务 next 链把流程带走
     bool click_template(const std::string& task_name);
     enum class StrategyResult
@@ -310,7 +311,7 @@ private:
     int m_cleared = 0;
     int m_attempted = 0;
     int m_opening_frame_attempt = -1; // 每局确认信息页只保存一张，供外部读取禁用盟约。
-    int m_mode_observed_attempt = -1;  // 每局只报告一次战斗 HUD 实读的极速模式。
+    int m_mode_observed_attempt = -1;  // 每局只报告一次画面实读的极速模式。
     std::string m_current_strategy;
     bool m_bench_shop_unconfirmed = false; // 点选备战席后，商店恢复前不能按原布局操作。
     std::optional<Point> m_last_tile;      // 最近部署的格子，朝向设置卡住时补设用
