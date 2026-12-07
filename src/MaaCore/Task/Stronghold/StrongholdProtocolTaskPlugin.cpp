@@ -167,7 +167,6 @@ bool StrongholdProtocolTaskPlugin::_run()
             break;
         case Scene::ConfirmInfo: {
             // 现成的开局信息识别器需要这一页的原图。保存失败不影响 MAA 原有流程。
-            const int attempt = m_attempted + 1;
             if (m_opening_frame_attempt != attempt && !image.empty()) {
                 const auto relative = utils::path("debug/stronghold") /
                     utils::path("opening-" + std::to_string(attempt) + ".png");
