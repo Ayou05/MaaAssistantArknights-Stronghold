@@ -178,6 +178,13 @@
         "roi": [1173, 507, 80, 43],
         "ocrReplace": [["[^\\d]", ""]]
     },
+    "StrongholdProtocol@ShopRefreshCostOcr": {
+        "doc": "当前刷新按钮上方的费用徽章；读不到时保持未知，不按固定费用推断",
+        "baseTask": "NumberOcrReplace",
+        "roi": [1178, 414, 38, 38],
+        "binThreshold": [160, 255],
+        "ocrReplace": [["[^\\d]", ""]]
+    },
     "StrongholdProtocol@ShopRoundOcr": {
         "doc": "当前回合号",
         "baseTask": "NumberOcrReplace",

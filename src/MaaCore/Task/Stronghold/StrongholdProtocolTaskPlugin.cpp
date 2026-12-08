@@ -1268,6 +1268,13 @@ json::value StrongholdProtocolTaskPlugin::make_shop_observation(
     details["moneySource"] = money_readable ? money_source : "unknown";
     if (money_readable) details["money"] = *money;
     if (shop.upgrade_cost) details["upgradeCost"] = *shop.upgrade_cost;
+    // Read the price on this frame. It can change after a free refresh or a
+    // strategy effect, so the fixed threshold used by MAA's legacy picker is
+    // not a price observation.
+    const auto refresh_cost = read_number(image, "StrongholdProtocol@ShopRefreshCostOcr");
+    if (refresh_cost && *refresh_cost >= 0 && *refresh_cost <= 99) {
+        details["refreshCost"] = *refresh_cost;
+    }
     details["maxed"] = shop.maxed;
     if (level) details["level"] = *level;
     if (!m_current_strategy.empty()) details["strategy"] = m_current_strategy;
@@ -2945,6 +2952,33 @@ bool StrongholdProtocolTaskPlugin::prep_phase(BoardState& board)
                     native_fallback = false;
                     break;
                 }
+                if (same_shelf && external && shop.gold && external->get("kind", std::string {}) == "refresh" &&
+                    external->get("money", -1) == *shop.gold) {
+                    const int expected_cost = external->get("cost", -1);
+                    const auto current_cost = read_number(image, "StrongholdProtocol@ShopRefreshCostOcr");
+                    if (!current_cost || expected_cost < 0 || expected_cost > *shop.gold ||
+                        *current_cost != expected_cost ||
+                        !ProcessTask(*this, { "StrongholdProtocol@RefreshClick" }).run()) {
+                        report_decision(decision_request, "afterUpgrade", "refresh", "failed");
+                        LogWarn << "external after-upgrade refresh was not safe to click" << decision_request;
+                        return false;
+                    }
+                    const auto after_image = ctrler()->get_image();
+                    const auto after_gold = read_gold(after_image);
+                    const auto after_cards = read_shop_cards(after_image);
+                    if (!after_gold || *after_gold != *shop.gold - expected_cost ||
+                        (expected_cost == 0 && after_cards.size() == cards.size() &&
+                         std::ranges::equal(after_cards, cards, same_card))) {
+                        report_decision(decision_request, "afterUpgrade", "refresh", "unconfirmed");
+                        LogWarn << "external after-upgrade refresh did not confirm the new shop" << decision_request;
+                        return false;
+                    }
+                    report_decision(decision_request, "afterUpgrade", "refresh", "executed");
+                    original_shelf.clear();
+                    bought_xs.clear();
+                    native_fallback = false;
+                    continue;
+                }
                 if (same_shelf && external && shop.gold && external->get("kind", std::string {}) == "buy" &&
                     external->get("money", -1) == *shop.gold) {
                     const int slot = external->get("shopSlot", -1);
@@ -3065,15 +3099,62 @@ bool StrongholdProtocolTaskPlugin::prep_phase(BoardState& board)
                     report_decision(decision_request, "maxed", "hold", "executed");
                     break;
                 }
+                if (kind == "refresh") {
+                    const int expected_cost = external->get("cost", -1);
+                    const auto current_image = ctrler()->get_image();
+                    const auto current_gold = read_gold(current_image);
+                    const auto current_cards = read_shop_cards(current_image);
+                    const auto current_cost = read_number(current_image, "StrongholdProtocol@ShopRefreshCostOcr");
+                    const bool same_shelf =
+                        current_cards.size() == full_cards.size() &&
+                        std::ranges::equal(
+                            current_cards,
+                            full_cards,
+                            [](const ShopCard& now, const ShopCard& observed) {
+                                return now.name == observed.name && now.equipment_name == observed.equipment_name &&
+                                       now.cost == observed.cost && std::abs(now.x - observed.x) < 30;
+                            });
+                    if (external->get("money", -1) != *gold || current_gold != gold || !named_shelf || !same_shelf ||
+                        !current_cost || expected_cost < 0 || expected_cost > *gold || *current_cost != expected_cost ||
+                        !ProcessTask(*this, { "StrongholdProtocol@RefreshClick" }).run()) {
+                        report_decision(decision_request, "maxed", "refresh", "failed");
+                        LogWarn << "external refresh did not match the observed price or click failed"
+                                << decision_request;
+                        return false;
+                    }
+                    const auto after_image = ctrler()->get_image();
+                    const auto after_gold = read_gold(after_image);
+                    if (!after_gold || *after_gold != *gold - expected_cost) {
+                        report_decision(decision_request, "maxed", "refresh", "unconfirmed");
+                        LogWarn << "external refresh balance did not confirm the spend" << decision_request;
+                        return false;
+                    }
+                    if (expected_cost == 0) {
+                        const auto after_cards = read_shop_cards(after_image);
+                        std::string after_signature;
+                        for (const auto& card : after_cards) {
+                            after_signature += card.name + ":" + std::to_string(card.cost) + ",";
+                        }
+                        if (after_signature == signature) {
+                            report_decision(decision_request, "maxed", "refresh", "unconfirmed");
+                            LogWarn << "free external refresh did not visibly change the shelf" << decision_request;
+                            return false;
+                        }
+                    }
+                    report_decision(decision_request, "maxed", "refresh", "executed");
+                    refreshed = true;
+                    continue;
+                }
                 if (kind == "buy") {
                     const int slot = external->get("shopSlot", -1);
                     const int cost = external->get("cost", -1);
                     const auto name = external->get("operator", std::string {});
-                    if (external->get("money", -1) == *gold && slot > 0 &&
-                        slot < static_cast<int>(full_cards.size()) && cost >= 0 && cost <= *gold &&
-                        full_cards[slot].is_oper && !full_cards[slot].empty &&
+                    if (external->get("money", -1) == *gold && slot > 0 && slot < static_cast<int>(full_cards.size()) &&
+                        cost >= 0 && cost <= *gold && full_cards[slot].is_oper && !full_cards[slot].empty &&
                         full_cards[slot].name == name && full_cards[slot].cost == cost &&
-                        std::ranges::any_of(cards, [&](const ShopCard& card) { return card.x == full_cards[slot].x; }) &&
+                        std::ranges::any_of(
+                            cards,
+                            [&](const ShopCard& card) { return card.x == full_cards[slot].x; }) &&
                         can_buy_card(board, full_cards[slot], ShopPhase::Maxed, available)) {
                         pick = full_cards[slot];
                         external_selected = true;
