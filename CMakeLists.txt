@@ -14,6 +14,7 @@ option(WITH_EXTRA_CALLERS "build with extra callers" ${APPLE})
 option(WITH_MAC_SCK "build with macOS ScreenCaptureKit" ${APPLE})
 option(WITH_HASH_VERSION "generate version from git hash" OFF)
 option(BUILD_RESOURCE_UPDATER "build resource updater tool" OFF)
+option(BUILD_STRONGHOLD_OCR_PROBE "build the Stronghold shop OCR replay probe" OFF)
 
 if(INSTALL_FLATTEN)
     set(RPATH_LIBRARY_INSTALL_DIR .)
@@ -78,4 +79,8 @@ endif()
 
 if(BUILD_RESOURCE_UPDATER)
     add_subdirectory(tools/ResourceUpdater)
+endif()
+
+if(BUILD_STRONGHOLD_OCR_PROBE)
+    add_subdirectory(tools/SmokeTesting/StrongholdOcrProbe)
 endif()
